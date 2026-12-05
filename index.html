@@ -764,12 +764,21 @@
           <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 pb-3">
             <div>
               <h3 class="text-base font-bold text-slate-900">Bloque C · Difusión Directa a Números de Teléfono Registrados (+503)</h3>
-              <p class="text-xs text-slate-500">Envío real en 1 clic por SMS nativo o WhatsApp con el boletín oficial y el enlace a la Pantalla de Emergencia</p>
+              <p class="text-xs text-slate-500">Prepara un mensaje para SMS o WhatsApp. En SMS, revisa el borrador y confirma el envío desde la app de tu teléfono.</p>
             </div>
             <button type="button" onclick="navigateTo('contactos')" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-semibold cursor-pointer self-start sm:self-auto">
               <i data-lucide="user-cog" class="w-3.5 h-3.5"></i>
               Administrar Contactos (+503)
             </button>
+          </div>
+
+          <div class="rounded-xl bg-blue-50 border border-blue-200 p-4 space-y-2">
+            <div class="flex items-center justify-between gap-3">
+              <label for="contactDispatchMessage" class="block text-xs font-bold text-slate-800">Mensaje editable para SMS / WhatsApp</label>
+              <button type="button" onclick="resetContactDispatchMessage()" class="shrink-0 text-[11px] font-semibold text-blue-800 hover:text-blue-950 underline cursor-pointer">Restaurar mensaje sugerido</button>
+            </div>
+            <textarea id="contactDispatchMessage" rows="3" oninput="saveContactDispatchMessage()" class="w-full px-3.5 py-2.5 rounded-xl border border-blue-200 bg-white text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-600" placeholder="Escribe el mensaje que quieres compartir con tus contactos..."></textarea>
+            <p class="text-[11px] text-slate-600">El texto se guarda en este dispositivo. Se agregará el enlace informativo cuando el portal tenga una URL pública configurada.</p>
           </div>
 
           <!-- Lista de Contactos Prioritarios con botones SMS / WhatsApp -->
@@ -786,7 +795,7 @@
                   <span>Opción Avanzada $0 · Disparar Cola SMS Gateway (ntfy privado + MacroDroid/Tasker)</span>
                 </div>
                 <p class="text-[11px] text-slate-600 mt-0.5">
-                  Envía un paquete JSON con todos los números prioritarios (+503) y el texto oficial a tu canal privado para que tu Android envíe los SMS automáticamente usando tu propia SIM.
+                  Envía un paquete JSON con los números prioritarios (+503) y el mensaje editable a tu canal privado para que tu Android envíe los SMS usando tu propia SIM.
                 </p>
               </div>
             </div>
@@ -933,6 +942,7 @@
       LOG: 'sat_rgsm_v2_bitacora',
       NTFY: 'sat_rgsm_v2_ntfy',
       SMS_GW: 'sat_rgsm_v2_sms_gw',
+      SMS_MESSAGE: 'sat_rgsm_v2_sms_message',
       TG: 'sat_rgsm_v2_telegram',
       PUBLIC_URL: 'sat_rgsm_v2_public_url'
     };
@@ -2084,6 +2094,10 @@
       const gwTopic = localStorage.getItem(KEYS.SMS_GW) || '';
       document.getElementById('smsGatewayTopic').value = gwTopic;
 
+      document.getElementById('contactDispatchMessage').value =
+        localStorage.getItem(KEYS.SMS_MESSAGE) ||
+        'Hola, te comparto una actualización preventiva. Mantente atento a los avisos oficiales y sigue las indicaciones de Protección Civil.';
+
       updateBulletinUrlPreview();
     }
 
@@ -2147,6 +2161,18 @@
 
     function saveSmsGatewayTopic() {
       localStorage.setItem(KEYS.SMS_GW, document.getElementById('smsGatewayTopic').value.trim());
+    }
+
+    function saveContactDispatchMessage() {
+      localStorage.setItem(KEYS.SMS_MESSAGE, document.getElementById('contactDispatchMessage').value);
+      renderDispatchContacts();
+    }
+
+    function resetContactDispatchMessage() {
+      document.getElementById('contactDispatchMessage').value =
+        'Hola, te comparto una actualización preventiva. Mantente atento a los avisos oficiales y sigue las indicaciones de Protección Civil.';
+      saveContactDispatchMessage();
+      showToast('Mensaje sugerido restaurado.', 'success');
     }
 
     function saveTelegramSettings() {
@@ -2253,6 +2279,14 @@
       return lines.join('\n');
     }
 
+    function formatContactDispatchMessage(payload) {
+      const message = document.getElementById('contactDispatchMessage').value.trim();
+      const url = buildEmergencyBulletinUrl(payload);
+      const lines = [message];
+      if (isValidHttpUrl(url)) lines.push('', `Más información: ${url}`);
+      return lines.join('\n');
+    }
+
     /* ----- BLOQUE B: NTFY.SH PRIORIDAD MÁXIMA (5 / URGENT) ----- */
     async function dispatchNtfyUrgent() {
       const topic = document.getElementById('ntfyTopic').value.trim();
@@ -2339,7 +2373,7 @@
       }
 
       const payload = getCurrentBulletinPayload();
-      const fullText = formatPlainBulletinText(payload, true);
+      const fullText = formatContactDispatchMessage(payload);
       const encodedText = encodeURIComponent(fullText);
 
       grid.innerHTML = list.map(c => {
@@ -2356,11 +2390,11 @@
               <div class="text-xs text-slate-500 mt-0.5">${esc(c.role)} · ${esc(c.zone)}</div>
             </div>
             <div class="grid grid-cols-2 gap-2">
-              <a href="${smsHref}" onclick="recordManualPhoneDispatch('SMS', '${esc(c.name)}', '${esc(c.phone)}')" class="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-[#0B1F3A] hover:bg-[#14325B] text-white text-xs font-bold transition-colors">
+              <a href="${smsHref}" onclick="return recordManualPhoneDispatch('SMS', '${esc(c.name)}', '${esc(c.phone)}')" class="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-[#0B1F3A] hover:bg-[#14325B] text-white text-xs font-bold transition-colors">
                 <i data-lucide="message-square" class="w-3.5 h-3.5"></i>
                 <span>Enviar SMS</span>
               </a>
-              <a href="${waHref}" target="_blank" rel="noopener" onclick="recordManualPhoneDispatch('WhatsApp', '${esc(c.name)}', '${esc(c.phone)}')" class="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold transition-colors">
+              <a href="${waHref}" target="_blank" rel="noopener" onclick="return recordManualPhoneDispatch('WhatsApp', '${esc(c.name)}', '${esc(c.phone)}')" class="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold transition-colors">
                 <i data-lucide="message-circle" class="w-3.5 h-3.5"></i>
                 <span>Enviar WhatsApp</span>
               </a>
@@ -2372,8 +2406,16 @@
     }
 
     function recordManualPhoneDispatch(channel, contactName, phone) {
+      if (!document.getElementById('contactDispatchMessage').value.trim()) {
+        showToast('Escribe un mensaje antes de preparar el envío.', 'warn');
+        return false;
+      }
       const p = getCurrentBulletinPayload();
-      logEvent('DESPACHO', `${channel} (${phone})`, `Despacho ${channel} iniciado hacia ${contactName} (${p.nivel} - ${p.zona}).`);
+      logEvent('DESPACHO', `${channel} (${phone})`, `Mensaje preparado para ${contactName} (${p.nivel} - ${p.zona}).`);
+      if (channel === 'SMS') {
+        showToast('SMS preparado. Revisa el borrador y pulsa Enviar en la app de mensajes.', 'info');
+      }
+      return true;
     }
 
     async function dispatchSmsGatewayQueue() {
@@ -2393,6 +2435,10 @@
         showToast('No hay contactos marcados como prioritarios.', 'warn');
         return;
       }
+      if (!document.getElementById('contactDispatchMessage').value.trim()) {
+        showToast('Escribe un mensaje antes de preparar la cola SMS.', 'warn');
+        return;
+      }
 
       const p = getCurrentBulletinPayload();
       const queueJson = {
@@ -2400,7 +2446,7 @@
         nivel: p.nivel,
         zona: p.zona,
         timestamp: p.ts,
-        mensaje: formatPlainBulletinText(p, true),
+        mensaje: formatContactDispatchMessage(p),
         destinatarios: targets
       };
 
