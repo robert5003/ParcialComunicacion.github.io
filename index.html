@@ -1,0 +1,2870 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SAT-RGSM | Sistema de Alerta Temprana - Cuenca del Río Grande de San Miguel (El Salvador)</title>
+
+  <!-- Tailwind CSS CDN -->
+  <script src="https://cdn.tailwindcss.com"></script>
+
+  <!-- Leaflet CSS & JS (Mapa interactivo OpenStreetMap / Satelital) -->
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="" />
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
+
+  <!-- Chart.js (Hidrograma GloFAS v4 y Precipitación Horaria) -->
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+
+  <!-- Lucide Icons -->
+  <script src="https://unpkg.com/lucide@latest"></script>
+
+  <!-- Tipografía Institucional Inter + JetBrains Mono -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
+
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'system-ui', '-apple-system', 'sans-serif'],
+            mono: ['JetBrains Mono', 'monospace'],
+          },
+          colors: {
+            coe: {
+              bg: '#F4F7FB',
+              navy: '#0B1F3A',
+              navyLight: '#14325B',
+              slate: '#334155',
+            }
+          }
+        }
+      }
+    };
+  </script>
+
+  <style>
+    body {
+      background-color: #F4F7FB;
+      color: #0F172A;
+      font-family: 'Inter', system-ui, sans-serif;
+    }
+
+    /* Transición suave entre páginas del portal */
+    .page-section {
+      display: none;
+      animation: pageFadeIn 0.2s ease-out;
+    }
+    .page-section.active {
+      display: block;
+    }
+    @keyframes pageFadeIn {
+      from { opacity: 0; transform: translateY(5px); }
+      to   { opacity: 1; transform: translateY(0); }
+    }
+
+    /* Contenedor del mapa Leaflet */
+    #rgsmMap {
+      height: 440px;
+      width: 100%;
+      z-index: 1;
+    }
+    @media (min-width: 1024px) {
+      #rgsmMap {
+        height: 490px;
+      }
+    }
+
+    /* Pines personalizados de estaciones en el mapa */
+    .station-pin {
+      width: 36px;
+      height: 36px;
+      border-radius: 9999px;
+      border: 3px solid #FFFFFF;
+      color: #FFFFFF;
+      font-weight: 800;
+      font-size: 11px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      box-shadow: 0 5px 14px rgba(11, 31, 58, 0.35);
+      transition: transform 0.15s ease;
+    }
+    .station-pin:hover {
+      transform: scale(1.12);
+    }
+
+    /* Animación pulsante del ícono en la Pantalla de Alerta estilo Google / WEA */
+    @keyframes weaPulse {
+      0%, 100% {
+        transform: scale(1);
+        box-shadow: 0 0 0 0 rgba(255, 255, 255, 0.45);
+      }
+      50% {
+        transform: scale(1.06);
+        box-shadow: 0 0 0 18px rgba(255, 255, 255, 0);
+      }
+    }
+    .wea-pulse-ring {
+      animation: weaPulse 1.6s infinite;
+    }
+
+    /* Scrollbar limpio */
+    ::-webkit-scrollbar { width: 7px; height: 7px; }
+    ::-webkit-scrollbar-track { background: #E2E8F0; }
+    ::-webkit-scrollbar-thumb { background: #94A3B8; border-radius: 9999px; }
+    ::-webkit-scrollbar-thumb:hover { background: #64748B; }
+  </style>
+</head>
+<body class="min-h-screen bg-[#F4F7FB] text-slate-900 antialiased">
+
+  <!-- Contenedor de Toasts (reemplaza cualquier alert() nativo) -->
+  <div id="toastContainer" class="fixed bottom-5 right-5 z-[120] flex flex-col gap-2.5 max-w-sm pointer-events-none"></div>
+
+  <!-- ========================================================================= -->
+  <!-- PANTALLA DE ALERTA DE EMERGENCIA ESTILO GOOGLE ALERTA SÍSMICA / WEA       -->
+  <!-- Se activa automáticamente por URL (?boletin=1&...) o desde el Panel COE   -->
+  <!-- ========================================================================= -->
+  <div id="weaOverlay" class="fixed inset-0 z-[100] hidden overflow-y-auto bg-gradient-to-b from-[#450A0A] via-[#7F1D1D] to-[#180404] text-white">
+    <div class="min-h-screen max-w-2xl mx-auto px-4 sm:px-6 py-6 sm:py-8 flex flex-col justify-between gap-6">
+
+      <!-- Cabecera de Emergencia -->
+      <div class="space-y-4 text-center">
+        <div class="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-black/35 border border-white/25 text-[11px] sm:text-xs font-extrabold tracking-widest uppercase">
+          <span class="w-2.5 h-2.5 rounded-full bg-white animate-ping"></span>
+          <span>ALERTA DE EMERGENCIA · SAT-RGSM · SAN MIGUEL</span>
+        </div>
+
+        <div class="flex justify-center pt-1">
+          <div id="weaIconCircle" class="wea-pulse-ring w-20 h-20 sm:w-24 sm:h-24 rounded-full bg-white/15 border-2 border-white/60 flex items-center justify-center">
+            <i data-lucide="triangle-alert" class="w-11 h-11 sm:w-12 sm:h-12 text-white"></i>
+          </div>
+        </div>
+
+        <div class="space-y-1.5">
+          <div id="weaSeverityTag" class="text-xs sm:text-sm font-bold uppercase tracking-[0.2em] text-white/85">
+            BOLETÍN OFICIAL DE PROTECCIÓN CIVIL · INUNDACIONES
+          </div>
+          <h2 id="weaMainTitle" class="text-3xl sm:text-4xl font-black tracking-tight text-white">
+            ALERTA ROJA
+          </h2>
+          <p id="weaZoneSubtitle" class="text-base sm:text-lg font-semibold text-white/90">
+            Cuenca Baja: Cantón La Canoa / El Delirio
+          </p>
+        </div>
+
+        <!-- Control de Audio WEA (853 Hz + 960 Hz) y Vibración -->
+        <div class="flex flex-col items-center gap-2 pt-1">
+          <button type="button" id="btnWeaAudioToggle" onclick="toggleWeaTone()" class="inline-flex items-center gap-2.5 px-5 py-3 rounded-2xl bg-white text-slate-950 hover:bg-slate-100 active:scale-[0.98] text-sm font-extrabold shadow-xl transition-all cursor-pointer">
+            <i id="weaAudioIcon" data-lucide="volume-2" class="w-5 h-5"></i>
+            <span id="weaAudioText">Activar Tono de Alerta WEA (853/960 Hz)</span>
+          </button>
+          <p id="weaAudioHint" class="text-[11px] text-white/75">
+            Señal acústica estándar WEA/CMAS + vibración móvil
+          </p>
+        </div>
+      </div>
+
+      <!-- Tarjetas de Alto Contraste con Datos Reales y Anomalía -->
+      <div class="space-y-4">
+        <!-- Mensaje / Anomalía del Operador -->
+        <div class="rounded-2xl bg-black/35 border border-white/20 p-4 sm:p-5 backdrop-blur-sm">
+          <div class="flex items-center justify-between gap-2 text-[11px] uppercase tracking-wider font-bold text-white/75 mb-2">
+            <span>Anomalía Reportada / Instrucción Oficial</span>
+            <span id="weaTimestamp" class="font-mono text-white/90">--</span>
+          </div>
+          <p id="weaMessageBody" class="text-sm sm:text-base font-medium text-white leading-relaxed">
+            Incremento inusual en la cuenca del Río Grande de San Miguel. Atienda las indicaciones de evacuación preventiva.
+          </p>
+        </div>
+
+        <!-- Lecturas Reales del Río -->
+        <div class="grid grid-cols-2 sm:grid-cols-3 gap-3">
+          <div class="rounded-2xl bg-black/35 border border-white/20 p-3.5 text-center">
+            <div class="text-[11px] uppercase font-bold text-white/70">Nivel de Alerta</div>
+            <div id="weaCardLevel" class="text-lg sm:text-xl font-black mt-1 text-white">ROJA</div>
+          </div>
+          <div class="rounded-2xl bg-black/35 border border-white/20 p-3.5 text-center">
+            <div class="text-[11px] uppercase font-bold text-white/70">Caudal Real Río</div>
+            <div id="weaCardDischarge" class="text-lg sm:text-xl font-black font-mono mt-1 text-white">-- m³/s</div>
+          </div>
+          <div class="rounded-2xl bg-black/35 border border-white/20 p-3.5 text-center col-span-2 sm:col-span-1">
+            <div class="text-[11px] uppercase font-bold text-white/70">Lluvia Real</div>
+            <div id="weaCardRain" class="text-lg sm:text-xl font-black font-mono mt-1 text-white">-- mm/h</div>
+          </div>
+        </div>
+
+        <!-- Sección Visual: QUÉ HACER AHORA (Estilo Google Alerta Sísmica) -->
+        <div class="rounded-2xl bg-white text-slate-900 p-4 sm:p-5 shadow-2xl space-y-3.5">
+          <div class="flex items-center gap-2 border-b border-slate-200 pb-2.5">
+            <i data-lucide="shield-check" class="w-5 h-5 text-red-700 shrink-0"></i>
+            <h3 class="text-sm sm:text-base font-black uppercase tracking-wide text-slate-900">
+              Qué hacer ahora
+            </h3>
+          </div>
+          <div id="weaActionSteps" class="space-y-3">
+            <!-- 3 tarjetas de instrucción inyectadas según severidad -->
+          </div>
+        </div>
+
+        <!-- Botones de Acción Inmediata -->
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <a href="tel:22810888" class="flex items-center justify-center gap-2.5 px-4 py-3.5 rounded-2xl bg-white text-slate-950 hover:bg-slate-100 font-extrabold text-sm shadow-lg transition-all">
+            <i data-lucide="phone-call" class="w-5 h-5 text-red-700"></i>
+            <span>Llamar Protección Civil (2281-0888)</span>
+          </a>
+          <a href="tel:911" class="flex items-center justify-center gap-2.5 px-4 py-3.5 rounded-2xl bg-black/45 hover:bg-black/60 border border-white/30 text-white font-extrabold text-sm shadow-lg transition-all">
+            <i data-lucide="siren" class="w-5 h-5 text-amber-300"></i>
+            <span>Emergencias 911</span>
+          </a>
+        </div>
+
+        <!-- Confirmación de Recepción -->
+        <button type="button" id="btnWeaConfirmAck" onclick="confirmWeaReceipt()" class="w-full flex items-center justify-center gap-2.5 px-4 py-3.5 rounded-2xl bg-emerald-600 hover:bg-emerald-500 border border-emerald-300/40 text-white font-extrabold text-sm shadow-lg transition-all cursor-pointer">
+          <i data-lucide="check-circle-2" class="w-5 h-5"></i>
+          <span id="weaConfirmAckLabel">Confirmar recepción de esta alerta</span>
+        </button>
+      </div>
+
+      <!-- Pie discreto para volver al dashboard -->
+      <div class="text-center pt-2 pb-4">
+        <button type="button" onclick="closeWeaOverlay()" class="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-black/30 hover:bg-black/50 border border-white/20 text-xs font-semibold text-white/85 hover:text-white transition-all cursor-pointer">
+          <i data-lucide="layout-dashboard" class="w-4 h-4"></i>
+          <span>Cerrar y ver panel de monitoreo</span>
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ========================================================================= -->
+  <!-- BACKDROP MÓVIL Y BARRA LATERAL FIJA (NAVEGACIÓN PÁGINA POR PÁGINA)        -->
+  <!-- ========================================================================= -->
+  <div id="mobileBackdrop" class="fixed inset-0 bg-slate-900/50 backdrop-blur-[1px] z-40 hidden lg:hidden" onclick="toggleMobileSidebar(false)"></div>
+
+  <aside id="sidebar" class="fixed inset-y-0 left-0 z-50 w-64 bg-[#0B1F3A] text-slate-100 flex flex-col transform -translate-x-full lg:translate-x-0 transition-transform duration-200 ease-in-out shadow-xl">
+    <!-- Identidad del Portal -->
+    <div class="px-5 py-5 border-b border-white/10 flex items-center justify-between">
+      <div class="flex items-center gap-3">
+        <div class="w-10 h-10 rounded-xl bg-white/10 border border-white/15 flex items-center justify-center shrink-0">
+          <i data-lucide="waves" class="w-5 h-5 text-sky-300"></i>
+        </div>
+        <div class="leading-tight">
+          <div class="text-base font-extrabold tracking-tight text-white">SAT-RGSM</div>
+          <div class="text-[11px] text-slate-300 font-medium">COE San Miguel · SV</div>
+        </div>
+      </div>
+      <button type="button" onclick="toggleMobileSidebar(false)" class="lg:hidden p-1.5 rounded-lg text-slate-300 hover:bg-white/10" aria-label="Cerrar navegación">
+        <i data-lucide="x" class="w-5 h-5"></i>
+      </button>
+    </div>
+
+    <!-- 6 Páginas Ordenadas -->
+    <nav class="flex-1 px-3 py-4 space-y-1 overflow-y-auto" aria-label="Módulos del sistema">
+      <div class="px-3 pb-2 text-[10px] font-bold uppercase tracking-widest text-slate-400">
+        Navegación del Portal
+      </div>
+
+      <button type="button" data-page="resumen" class="nav-btn w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-medium transition-all text-left">
+        <i data-lucide="layout-dashboard" class="w-4 h-4 shrink-0"></i>
+        <span>1. Resumen del COE</span>
+      </button>
+
+      <button type="button" data-page="mapa" class="nav-btn w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-medium transition-all text-left">
+        <i data-lucide="map-pinned" class="w-4 h-4 shrink-0"></i>
+        <span>2. Mapa y Estaciones</span>
+      </button>
+
+      <button type="button" data-page="hidrologia" class="nav-btn w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-medium transition-all text-left">
+        <i data-lucide="chart-line" class="w-4 h-4 shrink-0"></i>
+        <span>3. Hidrología y Lluvia</span>
+      </button>
+
+      <button type="button" data-page="contactos" class="nav-btn w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-medium transition-all text-left">
+        <i data-lucide="users" class="w-4 h-4 shrink-0"></i>
+        <span>4. Contactos Clave (+503)</span>
+      </button>
+
+      <button type="button" data-page="despacho" class="nav-btn w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-medium transition-all text-left">
+        <i data-lucide="siren" class="w-4 h-4 shrink-0"></i>
+        <span>5. Despacho de Alertas</span>
+      </button>
+
+      <button type="button" data-page="bitacora" class="nav-btn w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-medium transition-all text-left">
+        <i data-lucide="clipboard-list" class="w-4 h-4 shrink-0"></i>
+        <span>6. Bitácora y Protocolos</span>
+      </button>
+    </nav>
+
+    <!-- Estado Rápido de Cuenca en Pie de Sidebar -->
+    <div class="p-4 border-t border-white/10 bg-[#08172B] space-y-2.5">
+      <div class="rounded-xl bg-white/5 border border-white/10 p-3">
+        <div class="flex items-center justify-between text-[11px] text-slate-300 mb-1">
+          <span>Estado de Cuenca</span>
+          <span id="sidebarDot" class="w-2.5 h-2.5 rounded-full bg-slate-400"></span>
+        </div>
+        <div id="sidebarAlertLabel" class="text-xs font-extrabold text-white">Consultando APIs...</div>
+        <div class="text-[10px] text-slate-400 mt-1">Río Grande de San Miguel</div>
+      </div>
+      <div class="text-[10px] text-slate-400 leading-relaxed">
+        Telemetría real: <strong class="text-slate-200">Open-Meteo</strong> &amp; <strong class="text-slate-200">GloFAS v4</strong>. Cero datos simulados.
+      </div>
+    </div>
+  </aside>
+
+  <!-- ========================================================================= -->
+  <!-- ÁREA PRINCIPAL DEL PORTAL                                                 -->
+  <!-- ========================================================================= -->
+  <div class="lg:pl-64 min-h-screen flex flex-col">
+
+    <!-- ENCABEZADO GLOBAL LIMPIO -->
+    <header class="sticky top-0 z-30 bg-white/95 backdrop-blur border-b border-slate-200">
+      <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-3.5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+        <div class="flex items-center gap-3">
+          <button type="button" onclick="toggleMobileSidebar(true)" class="lg:hidden p-2 rounded-xl border border-slate-200 bg-white text-slate-700 hover:bg-slate-50" aria-label="Abrir menú">
+            <i data-lucide="menu" class="w-5 h-5"></i>
+          </button>
+          <div>
+            <h1 id="topTitle" class="text-lg sm:text-xl font-extrabold text-slate-900 tracking-tight">Resumen del COE</h1>
+            <p id="topSubtitle" class="text-xs text-slate-500">Sistema de Alerta Temprana · Cuenca del Río Grande de San Miguel, El Salvador</p>
+          </div>
+        </div>
+
+        <div class="flex flex-wrap items-center gap-2 sm:gap-2.5">
+          <!-- Indicador En Vivo / Latencia -->
+          <div id="liveBadge" class="inline-flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-semibold bg-slate-100 text-slate-600 border border-slate-200">
+            <span id="liveBadgeDot" class="w-2 h-2 rounded-full bg-slate-400"></span>
+            <span id="liveBadgeText">Conectando...</span>
+          </div>
+
+          <!-- Última Sincronización -->
+          <div class="hidden md:flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-600">
+            <i data-lucide="clock" class="w-3.5 h-3.5 text-slate-400"></i>
+            <span>Sync: <strong id="topSyncTime" class="font-mono text-slate-800">--:--:--</strong></span>
+          </div>
+
+          <!-- Auto-Refresh 60s -->
+          <label class="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-white border border-slate-200 text-xs font-medium text-slate-700 cursor-pointer hover:bg-slate-50 select-none">
+            <input type="checkbox" id="chkAutoRefresh" checked class="w-3.5 h-3.5 rounded text-blue-700 cursor-pointer" />
+            <span>Auto 60s</span>
+          </label>
+
+          <!-- Botón Sincronizar -->
+          <button type="button" id="btnRefreshNow" onclick="fetchAllTelemetry(true)" class="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-[#0B1F3A] hover:bg-[#14325B] active:scale-[0.98] text-white text-xs font-semibold shadow-sm transition-all cursor-pointer">
+            <i id="refreshSpinIcon" data-lucide="refresh-cw" class="w-3.5 h-3.5"></i>
+            <span>Actualizar</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Banner Automático de Modo Offline / Contingencia -->
+      <div id="offlineBanner" class="hidden bg-amber-50 border-t border-amber-300 px-4 sm:px-6 lg:px-8 py-2.5">
+        <div class="max-w-7xl mx-auto flex items-center gap-2.5 text-xs sm:text-sm font-semibold text-amber-900">
+          <i data-lucide="wifi-off" class="w-4 h-4 text-amber-700 shrink-0"></i>
+          <span id="offlineBannerText">MODO CONTINGENCIA OFFLINE: Sin enlace a Internet. Mostrando última telemetría real guardada en caché local.</span>
+        </div>
+      </div>
+    </header>
+
+    <!-- CONTENIDO DE LAS 6 PÁGINAS (UNA SOLA ACTIVA A LA VEZ) -->
+    <main class="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6">
+
+      <!-- =================================================================== -->
+      <!-- PÁGINA 1: RESUMEN DEL COE                                           -->
+      <!-- =================================================================== -->
+      <section id="page-resumen" class="page-section active space-y-6">
+
+        <!-- Tarjeta de Estado de Alerta de la Cuenca + Botón Rápido de Despacho -->
+        <div id="coeAlertCard" class="bg-white rounded-2xl border border-slate-200 border-l-8 border-l-slate-400 p-5 sm:p-6 shadow-sm flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
+          <div class="space-y-1.5">
+            <div class="flex flex-wrap items-center gap-2.5">
+              <span id="coeAlertPill" class="inline-flex items-center px-3 py-1 rounded-full text-xs font-extrabold uppercase tracking-wider bg-slate-100 text-slate-700">
+                SINCRONIZANDO
+              </span>
+              <span class="text-xs font-medium text-slate-500">Ley de Protección Civil SV · Monitoreo Hidrológico en Vivo</span>
+            </div>
+            <h2 id="coeAlertTitle" class="text-lg sm:text-xl font-extrabold text-slate-900">
+              Consultando telemetría en vivo del Río Grande de San Miguel...
+            </h2>
+            <p id="coeAlertDesc" class="text-sm text-slate-600 leading-relaxed">
+              Evaluando caudal diario (Copernicus GloFAS v4) y precipitación real (Open-Meteo) en las 3 estaciones de la cuenca.
+            </p>
+          </div>
+          <div class="flex flex-col sm:flex-row gap-2.5 shrink-0">
+            <button type="button" onclick="navigateTo('despacho')" class="inline-flex items-center justify-center gap-2 px-4 py-3 rounded-xl bg-red-600 hover:bg-red-700 active:scale-[0.98] text-white text-xs sm:text-sm font-bold shadow-sm transition-all cursor-pointer">
+              <i data-lucide="siren" class="w-4 h-4"></i>
+              <span>Despachar Alerta por Anomalía</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- 4 KPIs Reales -->
+        <div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+          <!-- KPI 1: Caudal Máximo Real -->
+          <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">
+            <div class="flex items-center justify-between mb-3">
+              <span class="text-xs font-bold uppercase tracking-wider text-slate-500">Caudal Máximo Real</span>
+              <div class="w-9 h-9 rounded-xl bg-blue-50 text-blue-700 flex items-center justify-center">
+                <i data-lucide="waves" class="w-5 h-5"></i>
+              </div>
+            </div>
+            <div class="flex items-baseline gap-1.5">
+              <span id="kpiDischarge" class="text-2xl sm:text-3xl font-black font-mono text-slate-900">--</span>
+              <span class="text-sm font-semibold text-slate-500">m³/s</span>
+            </div>
+            <p id="kpiDischargeSub" class="text-xs text-slate-500 mt-2">GloFAS v4 · Esperando lectura...</p>
+          </div>
+
+          <!-- KPI 2: Lluvia Real -->
+          <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">
+            <div class="flex items-center justify-between mb-3">
+              <span class="text-xs font-bold uppercase tracking-wider text-slate-500">Lluvia Real (Actual)</span>
+              <div class="w-9 h-9 rounded-xl bg-sky-50 text-sky-700 flex items-center justify-center">
+                <i data-lucide="cloud-rain" class="w-5 h-5"></i>
+              </div>
+            </div>
+            <div class="flex items-baseline gap-1.5">
+              <span id="kpiRainNow" class="text-2xl sm:text-3xl font-black font-mono text-slate-900">--</span>
+              <span class="text-sm font-semibold text-slate-500">mm/h</span>
+            </div>
+            <p id="kpiRainSub" class="text-xs text-slate-500 mt-2">Acumulado 24h máx: -- mm</p>
+          </div>
+
+          <!-- KPI 3: Estaciones en Línea -->
+          <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">
+            <div class="flex items-center justify-between mb-3">
+              <span class="text-xs font-bold uppercase tracking-wider text-slate-500">Estaciones en Línea</span>
+              <div class="w-9 h-9 rounded-xl bg-emerald-50 text-emerald-700 flex items-center justify-center">
+                <i data-lucide="radio-tower" class="w-5 h-5"></i>
+              </div>
+            </div>
+            <div class="flex items-baseline gap-1.5">
+              <span id="kpiOnlineStations" class="text-2xl sm:text-3xl font-black font-mono text-slate-900">0/3</span>
+              <span class="text-xs font-semibold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-md">Cuenca RGSM</span>
+            </div>
+            <p id="kpiStationsSub" class="text-xs text-slate-500 mt-2">Alta, Media y Baja monitoreadas</p>
+          </div>
+
+          <!-- KPI 4: Latencia Real de Telemetría -->
+          <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">
+            <div class="flex items-center justify-between mb-3">
+              <span class="text-xs font-bold uppercase tracking-wider text-slate-500">Latencia de Telemetría</span>
+              <div class="w-9 h-9 rounded-xl bg-indigo-50 text-indigo-700 flex items-center justify-center">
+                <i data-lucide="activity" class="w-5 h-5"></i>
+              </div>
+            </div>
+            <div class="flex items-baseline gap-1.5">
+              <span id="kpiLatency" class="text-2xl sm:text-3xl font-black font-mono text-slate-900">--</span>
+              <span class="text-sm font-semibold text-slate-500">ms</span>
+            </div>
+            <p id="kpiLatencySub" class="text-xs text-slate-500 mt-2">Clima: -- ms · Caudal: -- ms</p>
+          </div>
+        </div>
+
+        <!-- Tabla Resumen de Estado de las 3 Estaciones -->
+        <div class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+          <div class="px-6 py-4 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div>
+              <h3 class="text-base font-bold text-slate-900">Resumen de Estaciones Hidrometeorológicas</h3>
+              <p class="text-xs text-slate-500">Lecturas en vivo obtenidas desde Open-Meteo Weather API y Copernicus GloFAS v4</p>
+            </div>
+            <span class="text-xs font-mono text-slate-500 bg-slate-100 px-2.5 py-1 rounded-lg">America/El_Salvador</span>
+          </div>
+
+          <div class="overflow-x-auto">
+            <table class="w-full text-left border-collapse">
+              <thead>
+                <tr class="bg-slate-50 border-b border-slate-200 text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                  <th class="py-3.5 px-6">Estación / Tramo</th>
+                  <th class="py-3.5 px-4 text-right">Caudal (m³/s)</th>
+                  <th class="py-3.5 px-4 text-right">Lluvia Actual</th>
+                  <th class="py-3.5 px-4 text-right">Lluvia 24h</th>
+                  <th class="py-3.5 px-4 text-right">Humedad Suelo</th>
+                  <th class="py-3.5 px-4 text-right">Temp / HR</th>
+                  <th class="py-3.5 px-4 text-center">Estado</th>
+                  <th class="py-3.5 px-6 text-right">Gráfica</th>
+                </tr>
+              </thead>
+              <tbody id="summaryStationsBody" class="divide-y divide-slate-200 text-sm">
+                <tr>
+                  <td colspan="8" class="py-10 text-center text-slate-400">Cargando lecturas reales en vivo...</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- =================================================================== -->
+      <!-- PÁGINA 2: MAPA Y ESTACIONES                                         -->
+      <!-- =================================================================== -->
+      <section id="page-mapa" class="page-section space-y-6">
+        <div class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+          <div class="px-5 py-4 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <h2 class="text-base font-bold text-slate-900">Mapa Interactivo — Cuenca del Río Grande de San Miguel</h2>
+              <p class="text-xs text-slate-500">Marcadores coloreados según nivel de alerta real; toca cualquier estación para ver su telemetría</p>
+            </div>
+            <div class="inline-flex rounded-xl bg-slate-100 p-1 border border-slate-200 self-start sm:self-auto">
+              <button type="button" id="btnMapOsm" onclick="switchMapLayer('osm')" class="px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-[#0B1F3A] text-white shadow-sm cursor-pointer">
+                OpenStreetMap
+              </button>
+              <button type="button" id="btnMapSat" onclick="switchMapLayer('sat')" class="px-3.5 py-1.5 rounded-lg text-xs font-semibold text-slate-600 hover:text-slate-900 cursor-pointer">
+                Satelital (Esri)
+              </button>
+            </div>
+          </div>
+
+          <div id="rgsmMap"></div>
+
+          <div class="px-5 py-3 bg-slate-50 border-t border-slate-200 flex flex-wrap items-center justify-between gap-3 text-xs text-slate-600">
+            <div class="flex flex-wrap items-center gap-4 font-medium">
+              <span class="flex items-center gap-1.5"><span class="w-3 h-3 rounded-full bg-green-600"></span> Verde</span>
+              <span class="flex items-center gap-1.5"><span class="w-3 h-3 rounded-full bg-yellow-600"></span> Amarilla</span>
+              <span class="flex items-center gap-1.5"><span class="w-3 h-3 rounded-full bg-orange-600"></span> Naranja</span>
+              <span class="flex items-center gap-1.5"><span class="w-3 h-3 rounded-full bg-red-600"></span> Roja</span>
+            </div>
+            <div class="flex flex-wrap items-center gap-2">
+              <button type="button" onclick="flyToStation('E1')" class="px-2.5 py-1 rounded-lg bg-white border border-slate-200 hover:bg-slate-100 font-semibold text-slate-700 cursor-pointer">E1 · Urbina</button>
+              <button type="button" onclick="flyToStation('E2')" class="px-2.5 py-1 rounded-lg bg-white border border-slate-200 hover:bg-slate-100 font-semibold text-slate-700 cursor-pointer">E2 · Moscoso</button>
+              <button type="button" onclick="flyToStation('E3')" class="px-2.5 py-1 rounded-lg bg-white border border-slate-200 hover:bg-slate-100 font-semibold text-slate-700 cursor-pointer">E3 · La Canoa</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Tarjetas Detalladas por Estación -->
+        <div id="stationDetailCards" class="grid grid-cols-1 md:grid-cols-3 gap-4">
+          <!-- Generado dinámicamente con datos reales -->
+        </div>
+      </section>
+
+      <!-- =================================================================== -->
+      <!-- PÁGINA 3: HIDROLOGÍA Y LLUVIA                                       -->
+      <!-- =================================================================== -->
+      <section id="page-hidrologia" class="page-section space-y-6">
+        <!-- Selector de Estación -->
+        <div class="bg-white rounded-2xl border border-slate-200 p-2 shadow-sm grid grid-cols-1 sm:grid-cols-3 gap-2">
+          <button type="button" data-hydro-st="E1" onclick="selectHydroStation('E1')" class="hydro-st-btn px-4 py-3 rounded-xl text-left transition-all cursor-pointer">
+            <div class="text-[11px] font-bold uppercase tracking-wider opacity-75">Estación 1 · Cuenca Alta</div>
+            <div class="text-sm font-bold mt-0.5">Puente Urbina / By Pass</div>
+          </button>
+          <button type="button" data-hydro-st="E2" onclick="selectHydroStation('E2')" class="hydro-st-btn px-4 py-3 rounded-xl text-left transition-all cursor-pointer">
+            <div class="text-[11px] font-bold uppercase tracking-wider opacity-75">Estación 2 · Cuenca Media</div>
+            <div class="text-sm font-bold mt-0.5">Puente Moscoso / Panamericana</div>
+          </button>
+          <button type="button" data-hydro-st="E3" onclick="selectHydroStation('E3')" class="hydro-st-btn px-4 py-3 rounded-xl text-left transition-all cursor-pointer">
+            <div class="text-[11px] font-bold uppercase tracking-wider opacity-75">Estación 3 · Cuenca Baja</div>
+            <div class="text-sm font-bold mt-0.5">Cantón La Canoa / El Delirio</div>
+          </button>
+        </div>
+
+        <!-- Resumen Rápido de Estación Activa -->
+        <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-4">
+          <div>
+            <div class="flex flex-wrap items-center gap-2.5">
+              <h2 id="hydroActiveTitle" class="text-base sm:text-lg font-extrabold text-slate-900">Estación 3 · Cantón La Canoa / El Delirio</h2>
+              <span id="hydroActiveBadge" class="px-2.5 py-0.5 rounded-full text-xs font-bold bg-slate-100 text-slate-700">--</span>
+            </div>
+            <p id="hydroActiveMeta" class="text-xs text-slate-500 mt-1">Coordenadas reales: 13.3469, -88.1653</p>
+          </div>
+          <div class="flex flex-wrap gap-2 text-xs font-mono">
+            <span id="hydroMetricQ" class="px-3 py-1.5 rounded-xl bg-blue-50 text-blue-900 border border-blue-200 font-bold">Caudal: -- m³/s</span>
+            <span id="hydroMetricR24" class="px-3 py-1.5 rounded-xl bg-sky-50 text-sky-900 border border-sky-200 font-bold">Lluvia 24h: -- mm</span>
+            <span id="hydroMetricSoil" class="px-3 py-1.5 rounded-xl bg-emerald-50 text-emerald-900 border border-emerald-200 font-bold">Suelo: -- %</span>
+          </div>
+        </div>
+
+        <!-- Gráfica A: Hidrograma Real GloFAS v4 (7 días pasados + 7 días pronóstico) -->
+        <div class="bg-white rounded-2xl border border-slate-200 p-5 sm:p-6 shadow-sm">
+          <div class="mb-4">
+            <h3 class="text-base font-bold text-slate-900">a) Hidrograma Real de Caudal del Río (m³/s) — Últimos 7 días y Pronóstico 7 días</h3>
+            <p class="text-xs text-slate-500">Fuente: Open-Meteo Global Flood API (Copernicus GloFAS v4) con líneas de umbral Verde / Amarilla / Naranja / Roja</p>
+          </div>
+          <div class="relative h-[300px] sm:h-[340px] w-full">
+            <canvas id="chartFlood"></canvas>
+          </div>
+        </div>
+
+        <!-- Gráfica B: Precipitación Real por Hora (Últimas 24h) -->
+        <div class="bg-white rounded-2xl border border-slate-200 p-5 sm:p-6 shadow-sm">
+          <div class="mb-4">
+            <h3 class="text-base font-bold text-slate-900">b) Precipitación Real por Hora (mm) — Últimas 24 Horas</h3>
+            <p class="text-xs text-slate-500">Fuente: Open-Meteo Weather API (con línea superpuesta de humedad superficial del suelo %)</p>
+          </div>
+          <div class="relative h-[290px] sm:h-[330px] w-full">
+            <canvas id="chartRain24h"></canvas>
+          </div>
+        </div>
+      </section>
+
+      <!-- =================================================================== -->
+      <!-- PÁGINA 4: CONTACTOS CLAVE (+503)                                    -->
+      <!-- =================================================================== -->
+      <section id="page-contactos" class="page-section space-y-6">
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+
+          <!-- Formulario Agregar / Editar Contacto -->
+          <div class="lg:col-span-5 bg-white rounded-2xl border border-slate-200 p-5 sm:p-6 shadow-sm space-y-4">
+            <div class="flex items-center justify-between border-b border-slate-100 pb-3">
+              <div>
+                <h2 id="contactFormTitle" class="text-base font-bold text-slate-900">Registrar Contacto Clave (+503)</h2>
+                <p class="text-xs text-slate-500">Guardado localmente en tu navegador (localStorage)</p>
+              </div>
+              <button type="button" id="btnCancelEdit" onclick="resetContactForm()" class="hidden text-xs font-semibold text-slate-500 hover:text-slate-800 underline cursor-pointer">
+                Cancelar edición
+              </button>
+            </div>
+
+            <form id="contactForm" onsubmit="saveContact(event)" class="space-y-3.5">
+              <input type="hidden" id="contactIdInput" value="" />
+
+              <div>
+                <label for="cName" class="block text-xs font-semibold text-slate-700 mb-1">Nombre completo *</label>
+                <input type="text" id="cName" required placeholder="Ej. Ing. Carlos Mendoza" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-blue-600" />
+              </div>
+
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label for="cRole" class="block text-xs font-semibold text-slate-700 mb-1">Cargo / Rol *</label>
+                  <input type="text" id="cRole" required placeholder="Ej. Líder Comunal / Familiar" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-blue-600" />
+                </div>
+                <div>
+                  <label for="cZone" class="block text-xs font-semibold text-slate-700 mb-1">Zona / Comunidad *</label>
+                  <input type="text" id="cZone" required placeholder="Ej. Cantón La Canoa" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-blue-600" />
+                </div>
+              </div>
+
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label for="cPhone" class="block text-xs font-semibold text-slate-700 mb-1">Teléfono (+503 XXXX-XXXX) *</label>
+                  <input type="tel" id="cPhone" required placeholder="+503 7000-0000" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm font-mono focus:outline-none focus:ring-2 focus:ring-blue-600" />
+                </div>
+                <div>
+                  <label for="cTelegram" class="block text-xs font-semibold text-slate-700 mb-1">Telegram Chat ID (opcional)</label>
+                  <input type="text" id="cTelegram" placeholder="Ej. 9082072039" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm font-mono focus:outline-none focus:ring-2 focus:ring-blue-600" />
+                </div>
+              </div>
+
+              <label class="flex items-center gap-2.5 p-3 rounded-xl bg-slate-50 border border-slate-200 cursor-pointer select-none">
+                <input type="checkbox" id="cPriority" checked class="w-4 h-4 rounded text-blue-700 cursor-pointer" />
+                <span class="text-xs font-semibold text-slate-800">Incluir en despacho prioritario (SMS / WhatsApp / Cola)</span>
+              </label>
+
+              <button type="submit" id="btnSaveContact" class="w-full inline-flex items-center justify-center gap-2 px-4 py-3 rounded-xl bg-[#0B1F3A] hover:bg-[#14325B] text-white text-sm font-bold shadow-sm transition-all cursor-pointer">
+                <i data-lucide="user-plus" class="w-4 h-4"></i>
+                <span id="btnSaveContactText">Guardar Contacto en Directorio</span>
+              </button>
+            </form>
+          </div>
+
+          <!-- Lista de Contactos + Respaldo JSON -->
+          <div class="lg:col-span-7 bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+            <div class="px-5 py-4 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <h2 class="text-base font-bold text-slate-900">Directorio de Personas Importantes</h2>
+                <p id="contactsCountText" class="text-xs text-slate-500">0 contactos registrados</p>
+              </div>
+              <div class="flex flex-wrap items-center gap-2">
+                <button type="button" onclick="exportContactsJson()" class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 border border-slate-200 text-xs font-semibold text-slate-800 cursor-pointer">
+                  <i data-lucide="download" class="w-3.5 h-3.5"></i>
+                  Exportar JSON
+                </button>
+                <label class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white hover:bg-slate-50 border border-slate-300 text-xs font-semibold text-slate-700 cursor-pointer">
+                  <i data-lucide="upload" class="w-3.5 h-3.5"></i>
+                  <span>Importar JSON</span>
+                  <input type="file" id="importContactsInput" accept=".json,application/json" onchange="importContactsJson(event)" class="hidden" />
+                </label>
+              </div>
+            </div>
+
+            <div id="contactsListContainer" class="divide-y divide-slate-200">
+              <!-- Tarjetas de contactos generadas dinámicamente -->
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- =================================================================== -->
+      <!-- PÁGINA 5: DESPACHO DE ALERTAS (EL CORAZÓN OPERATIVO)                -->
+      <!-- =================================================================== -->
+      <section id="page-despacho" class="page-section space-y-6">
+
+        <!-- Barra Destacada: Vista Previa Pantalla de Emergencia Estilo Google -->
+        <div class="rounded-2xl bg-gradient-to-r from-[#0B1F3A] to-[#1D3E6A] text-white p-5 shadow-md flex flex-col md:flex-row md:items-center justify-between gap-4">
+          <div class="space-y-1">
+            <div class="inline-flex items-center gap-2 text-[11px] font-bold uppercase tracking-wider text-amber-300">
+              <i data-lucide="smartphone" class="w-4 h-4"></i>
+              <span>Pantalla de Emergencia de Alto Contraste (Estilo Google Alerta Sísmica / WEA)</span>
+            </div>
+            <h2 class="text-base sm:text-lg font-extrabold">Despacho Manual y Automático ante Anomalías Detectadas</h2>
+            <p class="text-xs text-slate-200">Redacta el boletín con lecturas reales y difúndelo por Push prioritario, SMS, WhatsApp o Telegram con enlace directo a la pantalla de emergencia.</p>
+          </div>
+          <button type="button" onclick="openWeaPreviewFromForm()" class="shrink-0 inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-red-600 hover:bg-red-500 active:scale-[0.98] text-white text-xs sm:text-sm font-extrabold shadow-lg border border-red-400/50 transition-all cursor-pointer">
+            <i data-lucide="triangle-alert" class="w-4 h-4"></i>
+            <span>Ver Pantalla de Alerta Estilo Google (Vista de Emergencia)</span>
+          </button>
+        </div>
+
+        <!-- BLOQUE A: Redacción de Alerta por Anomalía Detectada -->
+        <div class="bg-white rounded-2xl border border-slate-200 p-5 sm:p-6 shadow-sm space-y-4">
+          <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-100 pb-3">
+            <div>
+              <h3 class="text-base font-bold text-slate-900">Bloque A · Redacción de Alerta por Anomalía Detectada</h3>
+              <p class="text-xs text-slate-500">Define el nivel, zona afectada y mensaje oficial que se enviará por todos los canales</p>
+            </div>
+            <button type="button" onclick="autofillBulletinFromRealData()" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-blue-50 hover:bg-blue-100 border border-blue-200 text-blue-800 text-xs font-bold cursor-pointer self-start sm:self-auto">
+              <i data-lucide="sparkles" class="w-3.5 h-3.5"></i>
+              Autocompletar con lecturas reales actuales
+            </button>
+          </div>
+
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div>
+              <label for="dispatchSeverity" class="block text-xs font-semibold text-slate-700 mb-1.5">Nivel de Severidad</label>
+              <select id="dispatchSeverity" onchange="onBulletinFieldChange()" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 bg-white text-sm font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600">
+                <option value="AMARILLA">Alerta Amarilla — Precaución y Vigilancia</option>
+                <option value="NARANJA">Alerta Naranja — Preparación para Evacuación</option>
+                <option value="ROJA" selected>Alerta Roja — Evacuación Inmediata</option>
+              </select>
+            </div>
+            <div>
+              <label for="dispatchZone" class="block text-xs font-semibold text-slate-700 mb-1.5">Zona Afectada</label>
+              <select id="dispatchZone" onchange="onBulletinFieldChange()" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 bg-white text-sm font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600">
+                <option value="Cuenca Baja: Cantón La Canoa / El Delirio / El Brazo">Cuenca Baja: Cantón La Canoa / El Delirio / El Brazo</option>
+                <option value="Cuenca Media: Puente Moscoso / San Miguel Centro">Cuenca Media: Puente Moscoso / San Miguel Centro</option>
+                <option value="Cuenca Alta: Puente Urbina / By Pass San Miguel">Cuenca Alta: Puente Urbina / By Pass San Miguel</option>
+                <option value="Toda la Cuenca del Río Grande de San Miguel">Toda la Cuenca del Río Grande de San Miguel</option>
+              </select>
+            </div>
+          </div>
+
+          <div>
+            <label for="dispatchMessage" class="block text-xs font-semibold text-slate-700 mb-1.5">Anomalía observada / Instrucción oficial</label>
+            <textarea id="dispatchMessage" rows="3" oninput="onBulletinFieldChange()" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-600" placeholder="Describe la anomalía detectada en el cauce o precipitación y la instrucción para la población..."></textarea>
+          </div>
+
+          <div>
+            <div class="flex items-center justify-between mb-1.5">
+              <label for="publicPortalUrl" class="block text-xs font-semibold text-slate-700">URL pública de este portal (GitHub Pages)</label>
+              <span class="text-[11px] text-slate-500">Usada para abrir la Pantalla de Alerta estilo Google al tocar la notificación</span>
+            </div>
+            <input type="url" id="publicPortalUrl" oninput="savePublicUrl()" placeholder="https://tu-usuario.github.io/sat-rgsm/" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-xs sm:text-sm font-mono focus:outline-none focus:ring-2 focus:ring-blue-600" />
+            <div class="mt-2 p-2.5 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-between gap-2">
+              <span id="generatedBulletinLinkPreview" class="text-[11px] font-mono text-slate-600 truncate">Enlace del boletín: --</span>
+              <button type="button" onclick="copyBulletinUrl()" class="shrink-0 px-2.5 py-1 rounded-lg bg-white border border-slate-300 hover:bg-slate-100 text-[11px] font-semibold text-slate-700 cursor-pointer">
+                Copiar enlace
+              </button>
+            </div>
+          </div>
+        </div>
+
+
+        <!-- BLOQUE C: Difusión Directa a Números de Teléfono Registrados (+503) -->
+        <div class="bg-white rounded-2xl border border-slate-200 p-5 sm:p-6 shadow-sm space-y-5">
+          <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 pb-3">
+            <div>
+              <h3 class="text-base font-bold text-slate-900">Bloque C · Difusión Directa a Números de Teléfono Registrados (+503)</h3>
+              <p class="text-xs text-slate-500">Envío real en 1 clic por SMS nativo o WhatsApp con el boletín oficial y el enlace a la Pantalla de Emergencia</p>
+            </div>
+            <button type="button" onclick="navigateTo('contactos')" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-semibold cursor-pointer self-start sm:self-auto">
+              <i data-lucide="user-cog" class="w-3.5 h-3.5"></i>
+              Administrar Contactos (+503)
+            </button>
+          </div>
+
+          <!-- Lista de Contactos Prioritarios con botones SMS / WhatsApp -->
+          <div id="dispatchContactsGrid" class="grid grid-cols-1 md:grid-cols-2 gap-3">
+            <!-- Generado dinámicamente desde Contactos Clave -->
+          </div>
+
+          <!-- Opción Avanzada $0: Cola SMS Gateway (MacroDroid / Tasker vía ntfy privado) -->
+          <div class="rounded-2xl bg-slate-50 border border-slate-200 p-4 space-y-3">
+            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div>
+                <div class="text-xs font-bold text-slate-900 flex items-center gap-2">
+                  <i data-lucide="smartphone-nfc" class="w-4 h-4 text-indigo-700"></i>
+                  <span>Opción Avanzada $0 · Disparar Cola SMS Gateway (ntfy privado + MacroDroid/Tasker)</span>
+                </div>
+                <p class="text-[11px] text-slate-600 mt-0.5">
+                  Envía un paquete JSON con todos los números prioritarios (+503) y el texto oficial a tu canal privado para que tu Android envíe los SMS automáticamente usando tu propia SIM.
+                </p>
+              </div>
+            </div>
+            <div class="flex flex-col sm:flex-row gap-2.5">
+              <input type="text" id="smsGatewayTopic" oninput="saveSmsGatewayTopic()" placeholder="Canal privado ej. sat-rgsm-sms-gateway-privado" class="flex-1 px-3.5 py-2.5 rounded-xl border border-slate-300 bg-white text-xs font-mono focus:outline-none focus:ring-2 focus:ring-blue-600" />
+              <button type="button" onclick="dispatchSmsGatewayQueue()" class="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-indigo-700 hover:bg-indigo-800 text-white text-xs font-bold shadow-sm transition-all cursor-pointer shrink-0">
+                <i data-lucide="send-to-back" class="w-4 h-4"></i>
+                <span>Disparar Cola SMS Gateway</span>
+              </button>
+            </div>
+            <div id="smsGatewayStatus" class="hidden p-2.5 rounded-xl border text-xs font-mono"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- =================================================================== -->
+      <!-- PÁGINA 6: BITÁCORA Y PROTOCOLOS                                     -->
+      <!-- =================================================================== -->
+      <section id="page-bitacora" class="page-section space-y-6">
+
+        <!-- Bitácora Real Persistente -->
+        <div class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+          <div class="px-6 py-4 border-b border-slate-200 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+            <div>
+              <h2 class="text-base font-bold text-slate-900">Bitácora Real de Eventos y Auditoría</h2>
+              <p class="text-xs text-slate-500">Registro persistente de consultas API, envíos por ntfy/Telegram/SMS/WhatsApp, caídas de red y confirmaciones</p>
+            </div>
+            <div class="flex flex-wrap items-center gap-2">
+              <button type="button" onclick="exportBitacoraCsv()" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#0B1F3A] hover:bg-[#14325B] text-white text-xs font-semibold shadow-sm cursor-pointer">
+                <i data-lucide="download" class="w-3.5 h-3.5"></i>
+                Exportar Bitácora CSV
+              </button>
+              <button type="button" onclick="clearBitacoraSafe()" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white hover:bg-red-50 border border-slate-300 hover:border-red-300 text-slate-700 hover:text-red-700 text-xs font-semibold cursor-pointer">
+                <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
+                <span id="btnClearLogText">Limpiar Bitácora</span>
+              </button>
+            </div>
+          </div>
+
+          <div class="px-6 py-2.5 bg-slate-50 border-b border-slate-200 flex flex-wrap gap-2">
+            <button type="button" data-bfilter="ALL" onclick="setBitacoraFilter('ALL')" class="bfilter-btn px-3 py-1 rounded-lg text-xs font-semibold bg-[#0B1F3A] text-white cursor-pointer">Todos</button>
+            <button type="button" data-bfilter="TELEMETRIA" onclick="setBitacoraFilter('TELEMETRIA')" class="bfilter-btn px-3 py-1 rounded-lg text-xs font-semibold bg-white text-slate-600 border border-slate-200 cursor-pointer">Telemetría</button>
+            <button type="button" data-bfilter="DESPACHO" onclick="setBitacoraFilter('DESPACHO')" class="bfilter-btn px-3 py-1 rounded-lg text-xs font-semibold bg-white text-slate-600 border border-slate-200 cursor-pointer">Alertas Enviadas</button>
+            <button type="button" data-bfilter="RED" onclick="setBitacoraFilter('RED')" class="bfilter-btn px-3 py-1 rounded-lg text-xs font-semibold bg-white text-slate-600 border border-slate-200 cursor-pointer">Red / Offline</button>
+            <button type="button" data-bfilter="ACK" onclick="setBitacoraFilter('ACK')" class="bfilter-btn px-3 py-1 rounded-lg text-xs font-semibold bg-white text-slate-600 border border-slate-200 cursor-pointer">Confirmaciones</button>
+          </div>
+
+          <div class="overflow-x-auto max-h-[380px] overflow-y-auto">
+            <table class="w-full text-left border-collapse text-xs sm:text-sm">
+              <thead class="sticky top-0 bg-slate-50 border-b border-slate-200 text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                <tr>
+                  <th class="py-3 px-5 w-44">Fecha y Hora (SV)</th>
+                  <th class="py-3 px-4 w-32">Categoría</th>
+                  <th class="py-3 px-4 w-44">Origen / Canal</th>
+                  <th class="py-3 px-5">Detalle</th>
+                </tr>
+              </thead>
+              <tbody id="bitacoraTableBody" class="divide-y divide-slate-200">
+                <tr><td colspan="4" class="py-8 text-center text-slate-400">Sin eventos registrados.</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- Tabla de Protocolos Oficiales de Protección Civil El Salvador -->
+        <div class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+          <div class="px-6 py-4 border-b border-slate-200">
+            <h2 class="text-base font-bold text-slate-900">Protocolos Oficiales de Protección Civil El Salvador (Inundaciones)</h2>
+            <p class="text-xs text-slate-500">Escala de alertas (Art. 55 Ley de Protección Civil) y acciones coordinadas para la cuenca del Río Grande de San Miguel</p>
+          </div>
+          <div class="overflow-x-auto">
+            <table class="w-full text-left border-collapse text-sm">
+              <thead>
+                <tr class="bg-slate-50 border-b border-slate-200 text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                  <th class="py-3.5 px-5">Nivel de Alerta</th>
+                  <th class="py-3.5 px-4">Umbral de Activación</th>
+                  <th class="py-3.5 px-4">Acciones COE Municipal (San Miguel)</th>
+                  <th class="py-3.5 px-5">Acciones Población y Comisiones Comunales</th>
+                </tr>
+              </thead>
+              <tbody id="protocolsTableBody" class="divide-y divide-slate-200">
+                <!-- Generado dinámicamente con umbrales activos -->
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+    </main>
+  </div>
+
+  <!-- ========================================================================= -->
+  <!-- MOTOR JAVASCRIPT 100% REAL (OPEN-METEO, GLOFAS, NTFY, TELEGRAM, WEA)      -->
+  <!-- ========================================================================= -->
+  <script>
+    'use strict';
+
+    /* -------------------------------------------------------------------------
+     * 1. DEFINICIÓN DE LAS 3 ESTACIONES REALES DE LA CUENCA RGSM
+     * ------------------------------------------------------------------------- */
+    const STATIONS = [
+      {
+        id: 'E1',
+        code: 'E1',
+        name: 'Puente Urbina / By Pass San Miguel',
+        shortName: 'Puente Urbina',
+        tramo: 'Cuenca Alta',
+        lat: 13.4975,
+        lon: -88.1764,
+        communities: 'Urbina, By Pass San Miguel, Zona Norte'
+      },
+      {
+        id: 'E2',
+        code: 'E2',
+        name: 'Puente Moscoso / Carretera Panamericana',
+        shortName: 'Puente Moscoso',
+        tramo: 'Cuenca Media',
+        lat: 13.4572,
+        lon: -88.1636,
+        communities: 'San Miguel Centro, Col. Río Grande, Panamericana'
+      },
+      {
+        id: 'E3',
+        code: 'E3',
+        name: 'Cantón La Canoa / El Delirio',
+        shortName: 'Cantón La Canoa',
+        tramo: 'Cuenca Baja',
+        lat: 13.3469,
+        lon: -88.1653,
+        communities: 'Cantón La Canoa, El Delirio, Cantón El Brazo'
+      }
+    ];
+
+    const OFFICIAL_THRESHOLDS = {
+      amarilla: { discharge: 20, rainHour: 10 },
+      naranja:  { discharge: 40, rainHour: 25 },
+      roja:     { discharge: 65, rainHour: 45 }
+    };
+
+    const KEYS = {
+      CACHE: 'sat_rgsm_v2_cache',
+      THRESHOLDS: 'sat_rgsm_v2_thresholds',
+      CONTACTS: 'sat_rgsm_v2_contacts',
+      LOG: 'sat_rgsm_v2_bitacora',
+      NTFY: 'sat_rgsm_v2_ntfy',
+      SMS_GW: 'sat_rgsm_v2_sms_gw',
+      TG: 'sat_rgsm_v2_telegram',
+      PUBLIC_URL: 'sat_rgsm_v2_public_url'
+    };
+
+    const DEFAULT_EXAMPLE_CONTACTS = [
+      {
+        id: 'demo-1',
+        name: 'Coordinador Comunal La Canoa (Ejemplo editable)',
+        role: 'Comisión Comunal Protección Civil',
+        zone: 'Cantón La Canoa',
+        phone: '+503 7000-0001',
+        telegramId: '',
+        priority: true
+      },
+      {
+        id: 'demo-2',
+        name: 'Contacto Familiar Prioritario (Ejemplo editable)',
+        role: 'Familiar Clave / Enlace',
+        zone: 'San Miguel Centro',
+        phone: '+503 7000-0002',
+        telegramId: '',
+        priority: true
+      }
+    ];
+
+    const PAGE_TITLES = {
+      resumen:    { title: 'Resumen del COE', subtitle: 'Estado en vivo de la cuenca del Río Grande de San Miguel (100% telemetría real)' },
+      mapa:       { title: 'Mapa y Estaciones', subtitle: 'Georreferenciación real y estado de las 3 estaciones de monitoreo' },
+      hidrologia: { title: 'Hidrología y Lluvia', subtitle: 'Hidrograma GloFAS v4 (14 días) y precipitación real de las últimas 24 horas' },
+      contactos:  { title: 'Contactos Clave (+503)', subtitle: 'Directorio de autoridades, líderes comunales y familiares para despacho directo' },
+      despacho:   { title: 'Despacho de Alertas', subtitle: 'Notificación Push tipo Google Sismo, SMS/WhatsApp (+503) y Telegram real' },
+      bitacora:   { title: 'Bitácora y Protocolos', subtitle: 'Auditoría persistente en CSV y protocolos oficiales de Protección Civil El Salvador' }
+    };
+
+    /* -------------------------------------------------------------------------
+     * 2. ESTADO CENTRAL DE LA APLICACIÓN
+     * ------------------------------------------------------------------------- */
+    const state = {
+      page: 'resumen',
+      selectedHydro: 'E3',
+      stations: {},
+      lastSync: null,
+      isOffline: false,
+      avgWeatherRtt: null,
+      avgFloodRtt: null,
+      basinAlert: { level: 'VERDE', reason: 'Esperando primera sincronización real...', maxQ: 0, maxRainNow: 0, maxRain24h: 0 },
+      thresholds: readStorage(KEYS.THRESHOLDS, OFFICIAL_THRESHOLDS),
+      contacts: initContactsStorage(),
+      bitacora: readStorage(KEYS.LOG, []),
+      bitacoraFilter: 'ALL',
+      autoRefreshTimer: null,
+      pendingDeleteContactId: null,
+      pendingClearLog: false,
+      currentWeaData: null
+    };
+
+    // Instancias Leaflet & Chart.js
+    let mapInstance = null;
+    let mapTileLayers = { osm: null, sat: null, active: 'osm' };
+    let mapMarkers = {};
+    let floodChart = null;
+    let rainChart = null;
+
+    // Motor de Audio WEA / CMAS (Doble tono oficial 853 Hz + 960 Hz)
+    let weaAudioCtx = null;
+    let weaToneRunning = false;
+    let weaCadenceTimer = null;
+    let weaOsc1 = null;
+    let weaOsc2 = null;
+    let weaGain = null;
+
+    /* -------------------------------------------------------------------------
+     * 3. UTILIDADES GENERALES
+     * ------------------------------------------------------------------------- */
+    function readStorage(key, fallback) {
+      try {
+        const raw = localStorage.getItem(key);
+        return raw ? JSON.parse(raw) : JSON.parse(JSON.stringify(fallback));
+      } catch (_) {
+        return JSON.parse(JSON.stringify(fallback));
+      }
+    }
+
+    function writeStorage(key, value) {
+      try {
+        localStorage.setItem(key, JSON.stringify(value));
+      } catch (err) {
+        console.warn('Error al guardar en localStorage:', err);
+      }
+    }
+
+    function initContactsStorage() {
+      try {
+        const raw = localStorage.getItem(KEYS.CONTACTS);
+        if (raw !== null) return JSON.parse(raw);
+        localStorage.setItem(KEYS.CONTACTS, JSON.stringify(DEFAULT_EXAMPLE_CONTACTS));
+        return JSON.parse(JSON.stringify(DEFAULT_EXAMPLE_CONTACTS));
+      } catch (_) {
+        return JSON.parse(JSON.stringify(DEFAULT_EXAMPLE_CONTACTS));
+      }
+    }
+
+    function esc(str) {
+      return String(str ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+    }
+
+    function stripToAscii(str) {
+      return String(str ?? '')
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .replace(/[^\x20-\x7E]/g, '');
+    }
+
+    function fmtTimeSV(d) {
+      const date = d ? new Date(d) : new Date();
+      return date.toLocaleTimeString('es-SV', { hour12: false });
+    }
+
+    function fmtDateTimeSV(d) {
+      const date = d ? new Date(d) : new Date();
+      return date.toLocaleString('es-SV', {
+        year: 'numeric', month: '2-digit', day: '2-digit',
+        hour: '2-digit', minute: '2-digit', second: '2-digit',
+        hour12: false
+      });
+    }
+
+    function getTodaySV() {
+      const parts = new Intl.DateTimeFormat('en-CA', {
+        timeZone: 'America/El_Salvador',
+        year: 'numeric', month: '2-digit', day: '2-digit'
+      }).formatToParts(new Date());
+      return `${parts.find(p => p.type === 'year').value}-${parts.find(p => p.type === 'month').value}-${parts.find(p => p.type === 'day').value}`;
+    }
+
+    function showToast(msg, variant = 'info') {
+      const themes = {
+        info: 'bg-[#0B1F3A] text-white border-slate-700',
+        success: 'bg-emerald-700 text-white border-emerald-600',
+        warn: 'bg-amber-600 text-white border-amber-500',
+        error: 'bg-red-700 text-white border-red-600'
+      };
+      const div = document.createElement('div');
+      div.className = `pointer-events-auto px-4 py-3 rounded-xl border text-xs font-semibold shadow-lg transition-all duration-300 ${themes[variant] || themes.info}`;
+      div.textContent = msg;
+      document.getElementById('toastContainer').appendChild(div);
+      setTimeout(() => {
+        div.style.opacity = '0';
+        div.style.transform = 'translateY(8px)';
+        setTimeout(() => div.remove(), 300);
+      }, 3600);
+    }
+
+    function alertPalette(level) {
+      const map = {
+        VERDE: {
+          hex: '#16A34A', label: 'ALERTA VERDE',
+          pill: 'bg-green-100 text-green-800 border border-green-300',
+          borderL: 'border-l-green-600', dot: 'bg-green-500'
+        },
+        AMARILLA: {
+          hex: '#CA8A04', label: 'ALERTA AMARILLA',
+          pill: 'bg-yellow-100 text-yellow-900 border border-yellow-300',
+          borderL: 'border-l-yellow-500', dot: 'bg-yellow-500'
+        },
+        NARANJA: {
+          hex: '#EA580C', label: 'ALERTA NARANJA',
+          pill: 'bg-orange-100 text-orange-900 border border-orange-300',
+          borderL: 'border-l-orange-600', dot: 'bg-orange-500'
+        },
+        ROJA: {
+          hex: '#DC2626', label: 'ALERTA ROJA',
+          pill: 'bg-red-100 text-red-900 border border-red-300',
+          borderL: 'border-l-red-600', dot: 'bg-red-600'
+        }
+      };
+      return map[level] || map.VERDE;
+    }
+
+    function sanitizePhoneSV(phoneStr) {
+      const digits = String(phoneStr || '').replace(/\D/g, '');
+      if (digits.startsWith('503') && digits.length >= 11) {
+        return { sms: `+${digits}`, wa: digits };
+      }
+      if (digits.length === 8) {
+        return { sms: `+503${digits}`, wa: `503${digits}` };
+      }
+      return { sms: `+${digits}`, wa: digits };
+    }
+
+    /* -------------------------------------------------------------------------
+     * 4. BITÁCORA PERSISTENTE (AUDITORÍA REAL)
+     * ------------------------------------------------------------------------- */
+    function logEvent(category, origin, detail) {
+      state.bitacora.unshift({
+        ts: new Date().toISOString(),
+        category, // TELEMETRIA | DESPACHO | RED | ACK
+        origin,
+        detail
+      });
+      if (state.bitacora.length > 300) state.bitacora.pop();
+      writeStorage(KEYS.LOG, state.bitacora);
+      if (state.page === 'bitacora') renderBitacoraTable();
+    }
+
+    function setBitacoraFilter(cat) {
+      state.bitacoraFilter = cat;
+      document.querySelectorAll('.bfilter-btn').forEach(btn => {
+        const active = btn.getAttribute('data-bfilter') === cat;
+        btn.className = active
+          ? 'bfilter-btn px-3 py-1 rounded-lg text-xs font-semibold bg-[#0B1F3A] text-white cursor-pointer'
+          : 'bfilter-btn px-3 py-1 rounded-lg text-xs font-semibold bg-white text-slate-600 border border-slate-200 hover:bg-slate-100 cursor-pointer';
+      });
+      renderBitacoraTable();
+    }
+
+    function renderBitacoraTable() {
+      const tbody = document.getElementById('bitacoraTableBody');
+      const list = state.bitacoraFilter === 'ALL'
+        ? state.bitacora
+        : state.bitacora.filter(item => item.category === state.bitacoraFilter);
+
+      if (!list.length) {
+        tbody.innerHTML = '<tr><td colspan="4" class="py-8 text-center text-slate-400">Sin eventos para esta categoría.</td></tr>';
+        return;
+      }
+
+      const badges = {
+        TELEMETRIA: 'bg-blue-50 text-blue-700 border-blue-200',
+        DESPACHO:   'bg-red-50 text-red-700 border-red-200',
+        RED:        'bg-amber-50 text-amber-800 border-amber-200',
+        ACK:        'bg-emerald-50 text-emerald-700 border-emerald-200'
+      };
+
+      tbody.innerHTML = list.map(item => `
+        <tr class="hover:bg-slate-50">
+          <td class="py-3 px-5 font-mono text-xs text-slate-600 whitespace-nowrap">${fmtDateTimeSV(item.ts)}</td>
+          <td class="py-3 px-4">
+            <span class="inline-block px-2 py-0.5 rounded-md text-[11px] font-bold border ${badges[item.category] || 'bg-slate-100 text-slate-700 border-slate-200'}">${esc(item.category)}</span>
+          </td>
+          <td class="py-3 px-4 font-semibold text-slate-800 whitespace-nowrap">${esc(item.origin)}</td>
+          <td class="py-3 px-5 text-slate-600">${esc(item.detail)}</td>
+        </tr>
+      `).join('');
+    }
+
+    function exportBitacoraCsv() {
+      if (!state.bitacora.length) {
+        showToast('No hay eventos para exportar.', 'warn');
+        return;
+      }
+      const header = ['Fecha_Hora_SV', 'ISO_Timestamp', 'Categoria', 'Origen_Canal', 'Detalle'];
+      const rows = state.bitacora.map(e => [
+        fmtDateTimeSV(e.ts), e.ts, e.category, e.origin, e.detail
+      ].map(v => `"${String(v).replace(/"/g, '""')}"`).join(','));
+
+      const csv = '\uFEFF' + [header.join(','), ...rows].join('\r\n');
+      const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `SAT_RGSM_Bitacora_${getTodaySV()}.csv`;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      URL.revokeObjectURL(url);
+      showToast('Bitácora exportada en formato CSV.', 'success');
+    }
+
+    function clearBitacoraSafe() {
+      const lbl = document.getElementById('btnClearLogText');
+      if (!state.pendingClearLog) {
+        state.pendingClearLog = true;
+        lbl.textContent = 'Clic otra vez para confirmar';
+        setTimeout(() => {
+          state.pendingClearLog = false;
+          lbl.textContent = 'Limpiar Bitácora';
+        }, 4000);
+        return;
+      }
+      state.pendingClearLog = false;
+      lbl.textContent = 'Limpiar Bitácora';
+      state.bitacora = [];
+      writeStorage(KEYS.LOG, []);
+      renderBitacoraTable();
+      showToast('Bitácora limpiada.', 'info');
+    }
+
+    /* -------------------------------------------------------------------------
+     * 5. NAVEGACIÓN ENTRE LAS 6 PÁGINAS
+     * ------------------------------------------------------------------------- */
+    function toggleMobileSidebar(open) {
+      const sb = document.getElementById('sidebar');
+      const bd = document.getElementById('mobileBackdrop');
+      if (open) {
+        sb.classList.remove('-translate-x-full');
+        bd.classList.remove('hidden');
+      } else {
+        sb.classList.add('-translate-x-full');
+        bd.classList.add('hidden');
+      }
+    }
+
+    function navigateTo(pageId, focusStationId = null) {
+      if (!PAGE_TITLES[pageId]) return;
+      state.page = pageId;
+      if (focusStationId) state.selectedHydro = focusStationId;
+
+      document.querySelectorAll('.page-section').forEach(s => s.classList.remove('active'));
+      const target = document.getElementById(`page-${pageId}`);
+      if (target) target.classList.add('active');
+
+      document.querySelectorAll('.nav-btn').forEach(btn => {
+        const active = btn.getAttribute('data-page') === pageId;
+        btn.className = active
+          ? 'nav-btn w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-semibold bg-white/15 text-white border border-white/15 shadow-sm transition-all text-left'
+          : 'nav-btn w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-medium text-slate-300 hover:bg-white/10 hover:text-white transition-all text-left';
+      });
+
+      document.getElementById('topTitle').textContent = PAGE_TITLES[pageId].title;
+      document.getElementById('topSubtitle').textContent = PAGE_TITLES[pageId].subtitle;
+      toggleMobileSidebar(false);
+
+      if (pageId === 'mapa') {
+        initLeafletMap();
+        setTimeout(() => {
+          if (mapInstance) {
+            mapInstance.invalidateSize();
+            renderMapAndCards();
+          }
+        }, 120);
+      } else if (pageId === 'hidrologia') {
+        renderHydrologyView();
+      } else if (pageId === 'contactos') {
+        renderContactsDirectory();
+      } else if (pageId === 'despacho') {
+        renderDispatchContacts();
+        updateBulletinUrlPreview();
+      } else if (pageId === 'bitacora') {
+        renderBitacoraTable();
+        renderProtocolsTable();
+      }
+      if (window.lucide) lucide.createIcons();
+    }
+
+    /* -------------------------------------------------------------------------
+     * 6. TELEMETRÍA 100% REAL: OPEN-METEO WEATHER API + GLOFAS v4 FLOOD API
+     * ------------------------------------------------------------------------- */
+    async function fetchSingleStation(st) {
+      const weatherUrl = `https://api.open-meteo.com/v1/forecast?latitude=${st.lat}&longitude=${st.lon}&current=temperature_2m,relative_humidity_2m,precipitation,rain,wind_speed_10m,weather_code&hourly=precipitation,rain,soil_moisture_0_to_1cm,temperature_2m&past_days=2&forecast_days=1&timezone=America%2FEl_Salvador`;
+      const floodUrl = `https://flood-api.open-meteo.com/v1/flood?latitude=${st.lat}&longitude=${st.lon}&daily=river_discharge,river_discharge_mean,river_discharge_max&past_days=7&forecast_days=7`;
+
+      const tW = performance.now();
+      const weatherReq = fetch(weatherUrl, { cache: 'no-store' }).then(async res => {
+        const rtt = Math.round(performance.now() - tW);
+        if (!res.ok) throw new Error(`Open-Meteo Weather HTTP ${res.status}`);
+        return { data: await res.json(), rtt };
+      });
+
+      const tF = performance.now();
+      const floodReq = fetch(floodUrl, { cache: 'no-store' }).then(async res => {
+        const rtt = Math.round(performance.now() - tF);
+        if (!res.ok) throw new Error(`GloFAS Flood HTTP ${res.status}`);
+        return { data: await res.json(), rtt };
+      });
+
+      const [wRes, fRes] = await Promise.all([weatherReq, floodReq]);
+      return normalizeRealStationData(st, wRes, fRes);
+    }
+
+    function normalizeRealStationData(st, wRes, fRes) {
+      const w = wRes.data;
+      const f = fRes.data;
+      const cur = w.current || {};
+
+      const hTime = (w.hourly && w.hourly.time) || [];
+      const hPrecip = (w.hourly && w.hourly.precipitation) || [];
+      const hSoil = (w.hourly && w.hourly.soil_moisture_0_to_1cm) || [];
+
+      // Localizar hora actual reportada por Open-Meteo para extraer exactamente las últimas 24 horas
+      const prefix = cur.time ? cur.time.slice(0, 13) : '';
+      let nowIdx = hTime.findIndex(t => t.startsWith(prefix));
+      if (nowIdx === -1) nowIdx = Math.max(0, hTime.length - 1);
+
+      const start24 = Math.max(0, nowIdx - 23);
+      const last24Time = hTime.slice(start24, nowIdx + 1);
+      const last24Rain = hPrecip.slice(start24, nowIdx + 1).map(v => Number.isFinite(Number(v)) ? Number(v) : 0);
+      const last24Soil = hSoil.slice(start24, nowIdx + 1).map(v => (v !== null && v !== undefined && Number.isFinite(Number(v))) ? Number((Number(v) * 100).toFixed(1)) : null);
+
+      const rain24hSum = Number(last24Rain.reduce((acc, n) => acc + n, 0).toFixed(1));
+
+      // Humedad superficial más reciente
+      let soilNow = null;
+      for (let i = last24Soil.length - 1; i >= 0; i--) {
+        if (last24Soil[i] !== null) { soilNow = last24Soil[i]; break; }
+      }
+
+      // Caudal diario GloFAS v4 (7 días pasados + 7 pronóstico)
+      const dTime = (f.daily && f.daily.time) || [];
+      const dQ = (f.daily && f.daily.river_discharge) || [];
+      const dQMax = (f.daily && f.daily.river_discharge_max) || [];
+      const todayStr = getTodaySV();
+      let todayIdx = dTime.indexOf(todayStr);
+      if (todayIdx === -1) todayIdx = Math.min(7, Math.max(0, dTime.length - 1));
+
+      let currentQ = dQ[todayIdx];
+      if (currentQ === null || currentQ === undefined) {
+        for (let i = todayIdx; i >= 0; i--) {
+          if (dQ[i] !== null && dQ[i] !== undefined) { currentQ = dQ[i]; break; }
+        }
+      }
+      currentQ = Number.isFinite(Number(currentQ)) ? Number(Number(currentQ).toFixed(2)) : 0;
+
+      return {
+        id: st.id,
+        fetchedAt: new Date().toISOString(),
+        weatherRtt: wRes.rtt,
+        floodRtt: fRes.rtt,
+        current: {
+          time: cur.time || new Date().toISOString(),
+          discharge: currentQ,
+          rainNow: Number.isFinite(Number(cur.precipitation)) ? Number(cur.precipitation) : 0,
+          rain24h: rain24hSum,
+          temp: Number.isFinite(Number(cur.temperature_2m)) ? Number(cur.temperature_2m) : null,
+          rh: Number.isFinite(Number(cur.relative_humidity_2m)) ? Number(cur.relative_humidity_2m) : null,
+          wind: Number.isFinite(Number(cur.wind_speed_10m)) ? Number(cur.wind_speed_10m) : null,
+          soilPct: soilNow
+        },
+        series: {
+          dailyTime: dTime,
+          dailyDischarge: dQ,
+          dailyDischargeMax: dQMax,
+          last24Time,
+          last24Rain,
+          last24Soil
+        }
+      };
+    }
+
+    async function fetchAllTelemetry(manual = false) {
+      const icon = document.getElementById('refreshSpinIcon');
+      const btn = document.getElementById('btnRefreshNow');
+      if (icon) icon.classList.add('animate-spin');
+      if (btn) btn.disabled = true;
+
+      if (!navigator.onLine) {
+        activateOfflineMode('Navegador sin conexión a Internet (navigator.onLine = false).');
+        if (icon) icon.classList.remove('animate-spin');
+        if (btn) btn.disabled = false;
+        return;
+      }
+
+      try {
+        const results = await Promise.all(STATIONS.map(st => fetchSingleStation(st)));
+        let sumW = 0, sumF = 0;
+        const map = {};
+        results.forEach(r => {
+          map[r.id] = r;
+          sumW += r.weatherRtt;
+          sumF += r.floodRtt;
+        });
+
+        state.stations = map;
+        state.lastSync = new Date().toISOString();
+        state.isOffline = false;
+        state.avgWeatherRtt = Math.round(sumW / results.length);
+        state.avgFloodRtt = Math.round(sumF / results.length);
+
+        writeStorage(KEYS.CACHE, {
+          lastSync: state.lastSync,
+          stations: state.stations
+        });
+
+        evaluateBasinAlert();
+        renderEverything();
+
+        // Si el campo de anomalía está vacío, autocompletar una primera vez con lecturas reales
+        const msgBox = document.getElementById('dispatchMessage');
+        if (msgBox && !msgBox.value.trim()) {
+          autofillBulletinFromRealData(true);
+        }
+
+        const avg = Math.round((state.avgWeatherRtt + state.avgFloodRtt) / 2);
+        logEvent('TELEMETRIA', 'Open-Meteo + GloFAS v4', `3/3 estaciones sincronizadas en tiempo real (${avg} ms promedio; Clima ${state.avgWeatherRtt} ms, Caudal ${state.avgFloodRtt} ms).`);
+        if (manual) showToast(`Telemetría real actualizada (${avg} ms).`, 'success');
+      } catch (err) {
+        activateOfflineMode(`Fallo en consulta HTTP real: ${err.message}`);
+      } finally {
+        if (icon) icon.classList.remove('animate-spin');
+        if (btn) btn.disabled = false;
+      }
+    }
+
+    function activateOfflineMode(reason) {
+      state.isOffline = true;
+      const cache = readStorage(KEYS.CACHE, null);
+      if (cache && cache.stations && Object.keys(cache.stations).length) {
+        state.stations = cache.stations;
+        state.lastSync = cache.lastSync;
+        document.getElementById('offlineBannerText').textContent =
+          `MODO CONTINGENCIA OFFLINE: Sin enlace de red. Mostrando última telemetría real guardada (${fmtDateTimeSV(cache.lastSync)}).`;
+      } else {
+        document.getElementById('offlineBannerText').textContent =
+          'MODO CONTINGENCIA OFFLINE: Sin enlace de red y sin datos previos en caché. Reconecte para obtener lecturas reales.';
+      }
+      evaluateBasinAlert();
+      renderEverything();
+      logEvent('RED', 'Conectividad', `Activado modo contingencia offline. ${reason}`);
+      showToast('Sin enlace de red: operando con caché local real.', 'warn');
+    }
+
+    /* -------------------------------------------------------------------------
+     * 7. EVALUACIÓN DE NIVEL DE ALERTA SEGÚN UMBRALES
+     * ------------------------------------------------------------------------- */
+    function stationAlertLevel(stData) {
+      if (!stData || !stData.current) return 'VERDE';
+      const q = stData.current.discharge;
+      const r = stData.current.rainNow;
+      const th = state.thresholds;
+      if (q >= th.roja.discharge || r >= th.roja.rainHour) return 'ROJA';
+      if (q >= th.naranja.discharge || r >= th.naranja.rainHour) return 'NARANJA';
+      if (q >= th.amarilla.discharge || r >= th.amarilla.rainHour) return 'AMARILLA';
+      return 'VERDE';
+    }
+
+    function levelOrder(lv) {
+      return { VERDE: 0, AMARILLA: 1, NARANJA: 2, ROJA: 3 }[lv] ?? 0;
+    }
+
+    function evaluateBasinAlert() {
+      let topLevel = 'VERDE';
+      let maxQ = 0, maxQName = '--';
+      let maxRainNow = 0, maxRainNowName = '--';
+      let maxRain24h = 0;
+
+      STATIONS.forEach(st => {
+        const d = state.stations[st.id];
+        if (!d) return;
+        const lv = stationAlertLevel(d);
+        if (levelOrder(lv) > levelOrder(topLevel)) topLevel = lv;
+        if (d.current.discharge >= maxQ) { maxQ = d.current.discharge; maxQName = st.shortName; }
+        if (d.current.rainNow >= maxRainNow) { maxRainNow = d.current.rainNow; maxRainNowName = st.shortName; }
+        if (d.current.rain24h >= maxRain24h) { maxRain24h = d.current.rain24h; }
+      });
+
+      const th = state.thresholds;
+      let reason = 'Esperando lecturas reales de la cuenca...';
+      if (Object.keys(state.stations).length) {
+        if (topLevel === 'VERDE') {
+          reason = `Condiciones normales en las 3 estaciones. Caudal máximo actual: ${maxQ.toFixed(2)} m³/s (${maxQName}) y precipitación actual: ${maxRainNow.toFixed(1)} mm/h (${maxRainNowName}).`;
+        } else {
+          const activeTh = th[topLevel.toLowerCase()];
+          reason = `Umbral de Alerta ${topLevel} superado: caudal máximo real ${maxQ.toFixed(2)} m³/s (umbral ${activeTh.discharge} m³/s) / lluvia actual ${maxRainNow.toFixed(1)} mm/h (umbral ${activeTh.rainHour} mm/h).`;
+        }
+      }
+
+      state.basinAlert = { level: topLevel, reason, maxQ, maxQName, maxRainNow, maxRainNowName, maxRain24h };
+    }
+
+    /* -------------------------------------------------------------------------
+     * 8. RENDERIZADO DE VISTAS (PÁGINAS 1, 2, 3, 6 Y ENCABEZADO)
+     * ------------------------------------------------------------------------- */
+    function renderEverything() {
+      renderGlobalChrome();
+      renderResumenCOE();
+      if (state.page === 'mapa') renderMapAndCards();
+      if (state.page === 'hidrologia') renderHydrologyView();
+      if (state.page === 'despacho') updateBulletinUrlPreview();
+      if (state.page === 'bitacora') {
+        renderBitacoraTable();
+        renderProtocolsTable();
+      }
+      if (window.lucide) lucide.createIcons();
+    }
+
+    function renderGlobalChrome() {
+      const badge = document.getElementById('liveBadge');
+      const dot = document.getElementById('liveBadgeDot');
+      const txt = document.getElementById('liveBadgeText');
+      const offlineBar = document.getElementById('offlineBanner');
+
+      if (state.isOffline) {
+        badge.className = 'inline-flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-semibold bg-amber-100 text-amber-900 border border-amber-300';
+        dot.className = 'w-2 h-2 rounded-full bg-amber-600';
+        txt.textContent = 'Modo Contingencia';
+        offlineBar.classList.remove('hidden');
+      } else if (state.lastSync) {
+        const avg = Math.round(((state.avgWeatherRtt || 0) + (state.avgFloodRtt || 0)) / 2);
+        badge.className = 'inline-flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-800 border border-emerald-200';
+        dot.className = 'w-2 h-2 rounded-full bg-emerald-500 animate-pulse';
+        txt.textContent = `En Vivo · ${avg} ms`;
+        offlineBar.classList.add('hidden');
+      }
+
+      document.getElementById('topSyncTime').textContent = state.lastSync ? fmtTimeSV(state.lastSync) : '--:--:--';
+
+      const pal = alertPalette(state.basinAlert.level);
+      document.getElementById('sidebarDot').className = `w-2.5 h-2.5 rounded-full ${pal.dot}`;
+      document.getElementById('sidebarAlertLabel').textContent = Object.keys(state.stations).length ? pal.label : 'Sin datos';
+    }
+
+    function renderResumenCOE() {
+      const pal = alertPalette(state.basinAlert.level);
+      document.getElementById('coeAlertCard').className = `bg-white rounded-2xl border border-slate-200 border-l-8 ${pal.borderL} p-5 sm:p-6 shadow-sm flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4`;
+
+      const pill = document.getElementById('coeAlertPill');
+      pill.className = `inline-flex items-center px-3 py-1 rounded-full text-xs font-extrabold uppercase tracking-wider ${pal.pill}`;
+      pill.textContent = pal.label;
+
+      const titles = {
+        VERDE: 'Cuenca del Río Grande de San Miguel en monitoreo normal',
+        AMARILLA: 'Precaución y vigilancia preventiva activa en la cuenca',
+        NARANJA: 'Riesgo elevado de desbordamiento — preparar evacuación',
+        ROJA: 'EMERGENCIA ACTIVA — ejecutar evacuación inmediata en zonas bajas'
+      };
+      document.getElementById('coeAlertTitle').textContent = Object.keys(state.stations).length
+        ? titles[state.basinAlert.level]
+        : 'Esperando primera lectura real de la cuenca...';
+      document.getElementById('coeAlertDesc').textContent = state.basinAlert.reason;
+
+      const onlineCount = Object.keys(state.stations).length;
+      document.getElementById('kpiDischarge').textContent = onlineCount ? state.basinAlert.maxQ.toFixed(2) : '--';
+      document.getElementById('kpiDischargeSub').textContent = onlineCount ? `Máximo actual en ${state.basinAlert.maxQName}` : 'GloFAS v4 · Sin datos';
+
+      document.getElementById('kpiRainNow').textContent = onlineCount ? state.basinAlert.maxRainNow.toFixed(1) : '--';
+      document.getElementById('kpiRainSub').textContent = onlineCount ? `Acumulado 24h máx: ${state.basinAlert.maxRain24h.toFixed(1)} mm` : 'Open-Meteo · Sin datos';
+
+      document.getElementById('kpiOnlineStations').textContent = `${onlineCount}/3`;
+      document.getElementById('kpiStationsSub').textContent = state.isOffline ? 'Datos desde caché offline' : 'Telemetría real activa';
+
+      const avgRtt = (state.avgWeatherRtt !== null && state.avgFloodRtt !== null)
+        ? Math.round((state.avgWeatherRtt + state.avgFloodRtt) / 2)
+        : null;
+      document.getElementById('kpiLatency').textContent = state.isOffline ? 'OFF' : (avgRtt !== null ? avgRtt : '--');
+      document.getElementById('kpiLatencySub').textContent = state.isOffline
+        ? 'Sin enlace primario'
+        : `Clima: ${state.avgWeatherRtt ?? '--'} ms · Caudal: ${state.avgFloodRtt ?? '--'} ms`;
+
+      const tbody = document.getElementById('summaryStationsBody');
+      if (!onlineCount) {
+        tbody.innerHTML = '<tr><td colspan="8" class="py-10 text-center text-slate-400">Presiona "Actualizar" para consultar las APIs reales.</td></tr>';
+        return;
+      }
+
+      tbody.innerHTML = STATIONS.map(st => {
+        const d = state.stations[st.id];
+        if (!d) return '';
+        const lv = stationAlertLevel(d);
+        const p = alertPalette(lv);
+        return `
+          <tr class="hover:bg-slate-50/90 transition-colors">
+            <td class="py-4 px-6">
+              <div class="font-bold text-slate-900">${st.code} · ${esc(st.name)}</div>
+              <div class="text-xs text-slate-500 mt-0.5">${esc(st.tramo)} · ${esc(st.communities)}</div>
+            </td>
+            <td class="py-4 px-4 text-right font-mono font-bold text-slate-900">${d.current.discharge.toFixed(2)}</td>
+            <td class="py-4 px-4 text-right font-mono text-slate-700">${d.current.rainNow.toFixed(1)} mm/h</td>
+            <td class="py-4 px-4 text-right font-mono font-semibold text-sky-800">${d.current.rain24h.toFixed(1)} mm</td>
+            <td class="py-4 px-4 text-right font-mono text-emerald-800">${d.current.soilPct !== null ? d.current.soilPct.toFixed(1) + '%' : '--'}</td>
+            <td class="py-4 px-4 text-right font-mono text-xs text-slate-600">${d.current.temp ?? '--'}°C / ${d.current.rh ?? '--'}%</td>
+            <td class="py-4 px-4 text-center">
+              <span class="inline-flex px-2.5 py-1 rounded-full text-[11px] font-bold ${p.pill}">${p.label}</span>
+            </td>
+            <td class="py-4 px-6 text-right">
+              <button type="button" onclick="navigateTo('hidrologia', '${st.id}')" class="px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-[#0B1F3A] text-slate-700 hover:text-white text-xs font-semibold transition-colors cursor-pointer">
+                Ver →
+              </button>
+            </td>
+          </tr>
+        `;
+      }).join('');
+    }
+
+    /* ----- PÁGINA 2: MAPA LEAFLET Y TARJETAS ----- */
+    function initLeafletMap() {
+      if (mapInstance) return;
+      mapInstance = L.map('rgsmMap', { center: [13.43, -88.17], zoom: 11 });
+
+      mapTileLayers.osm = L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+        attribution: '&copy; OpenStreetMap contributors',
+        maxZoom: 18
+      });
+      mapTileLayers.sat = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', {
+        attribution: 'Satelital &copy; Esri',
+        maxZoom: 18
+      });
+
+      mapTileLayers.osm.addTo(mapInstance);
+
+      // Trazo esquemático del cauce conectando las 3 estaciones reales
+      const riverLine = STATIONS.map(s => [s.lat, s.lon]);
+      L.polyline(riverLine, { color: '#0284C7', weight: 4, opacity: 0.85, dashArray: '8, 6' })
+        .addTo(mapInstance)
+        .bindTooltip('Eje de monitoreo · Río Grande de San Miguel', { sticky: true });
+
+      // Área vulnerable cuenca baja
+      L.circle([13.3469, -88.1653], {
+        radius: 2500, color: '#DC2626', weight: 1.5, fillColor: '#DC2626', fillOpacity: 0.12
+      }).addTo(mapInstance).bindTooltip('Zona vulnerable a inundación: Cantón La Canoa / El Delirio');
+    }
+
+    function switchMapLayer(type) {
+      initLeafletMap();
+      if (type === 'osm' && mapTileLayers.active !== 'osm') {
+        mapInstance.removeLayer(mapTileLayers.sat);
+        mapTileLayers.osm.addTo(mapInstance);
+        mapTileLayers.active = 'osm';
+      } else if (type === 'sat' && mapTileLayers.active !== 'sat') {
+        mapInstance.removeLayer(mapTileLayers.osm);
+        mapTileLayers.sat.addTo(mapInstance);
+        mapTileLayers.active = 'sat';
+      }
+      document.getElementById('btnMapOsm').className = type === 'osm'
+        ? 'px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-[#0B1F3A] text-white shadow-sm cursor-pointer'
+        : 'px-3.5 py-1.5 rounded-lg text-xs font-semibold text-slate-600 hover:text-slate-900 cursor-pointer';
+      document.getElementById('btnMapSat').className = type === 'sat'
+        ? 'px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-[#0B1F3A] text-white shadow-sm cursor-pointer'
+        : 'px-3.5 py-1.5 rounded-lg text-xs font-semibold text-slate-600 hover:text-slate-900 cursor-pointer';
+    }
+
+    function flyToStation(id) {
+      const st = STATIONS.find(s => s.id === id);
+      if (!st || !mapInstance) return;
+      mapInstance.flyTo([st.lat, st.lon], 13, { duration: 0.7 });
+      if (mapMarkers[id]) setTimeout(() => mapMarkers[id].openPopup(), 450);
+    }
+
+    function renderMapAndCards() {
+      if (mapInstance) {
+        STATIONS.forEach(st => {
+          const d = state.stations[st.id];
+          const lv = d ? stationAlertLevel(d) : 'VERDE';
+          const pal = alertPalette(lv);
+
+          const icon = L.divIcon({
+            className: '',
+            html: `<div class="station-pin" style="background:${pal.hex};">${st.code}</div>`,
+            iconSize: [36, 36], iconAnchor: [18, 18], popupAnchor: [0, -18]
+          });
+
+          const popup = d ? `
+            <div style="font-family:Inter,sans-serif; min-width:225px;">
+              <div style="display:flex; justify-content:space-between; align-items:center; gap:6px; margin-bottom:6px;">
+                <strong style="font-size:13px;">${st.code} · ${esc(st.shortName)}</strong>
+                <span style="background:${pal.hex}; color:#fff; font-size:10px; font-weight:700; padding:2px 7px; border-radius:999px;">${lv}</span>
+              </div>
+              <div style="font-size:11px; color:#64748B; margin-bottom:8px;">${esc(st.tramo)} · ${esc(st.communities)}</div>
+              <div style="display:grid; grid-template-columns:1fr 1fr; gap:6px; font-size:12px; background:#F8FAFC; padding:8px; border-radius:8px; border:1px solid #E2E8F0;">
+                <div><span style="font-size:10px; color:#64748B; display:block;">Caudal Río</span><strong>${d.current.discharge.toFixed(2)} m³/s</strong></div>
+                <div><span style="font-size:10px; color:#64748B; display:block;">Lluvia Actual</span><strong>${d.current.rainNow.toFixed(1)} mm/h</strong></div>
+                <div><span style="font-size:10px; color:#64748B; display:block;">Lluvia 24h</span><strong>${d.current.rain24h.toFixed(1)} mm</strong></div>
+                <div><span style="font-size:10px; color:#64748B; display:block;">Suelo / Temp</span><strong>${d.current.soilPct ?? '--'}% / ${d.current.temp ?? '--'}°C</strong></div>
+              </div>
+              <div style="font-size:10px; color:#64748B; font-family:monospace; margin-top:6px;">${st.lat.toFixed(4)}, ${st.lon.toFixed(4)}</div>
+            </div>
+          ` : `<strong>${st.code} · ${esc(st.name)}</strong><br/>Sincronizando...`;
+
+          if (mapMarkers[st.id]) {
+            mapMarkers[st.id].setIcon(icon);
+            mapMarkers[st.id].setPopupContent(popup);
+          } else {
+            mapMarkers[st.id] = L.marker([st.lat, st.lon], { icon }).addTo(mapInstance).bindPopup(popup);
+          }
+        });
+      }
+
+      const container = document.getElementById('stationDetailCards');
+      container.innerHTML = STATIONS.map(st => {
+        const d = state.stations[st.id];
+        const lv = d ? stationAlertLevel(d) : 'VERDE';
+        const pal = alertPalette(lv);
+        return `
+          <div class="bg-white rounded-2xl border border-slate-200 border-t-4 p-5 shadow-sm space-y-3" style="border-top-color:${pal.hex};">
+            <div class="flex items-start justify-between gap-2">
+              <div>
+                <div class="text-[11px] font-bold uppercase tracking-wider text-slate-500">${esc(st.tramo)} · ${st.code}</div>
+                <h3 class="text-sm font-extrabold text-slate-900 mt-0.5">${esc(st.name)}</h3>
+              </div>
+              <span class="px-2.5 py-0.5 rounded-full text-[10px] font-bold ${pal.pill}">${lv}</span>
+            </div>
+            <div class="grid grid-cols-2 gap-2 text-xs">
+              <div class="p-2.5 rounded-xl bg-slate-50 border border-slate-200">
+                <div class="text-[10px] text-slate-500">Caudal GloFAS</div>
+                <div class="font-mono font-bold text-slate-900 mt-0.5">${d ? d.current.discharge.toFixed(2) + ' m³/s' : '--'}</div>
+              </div>
+              <div class="p-2.5 rounded-xl bg-slate-50 border border-slate-200">
+                <div class="text-[10px] text-slate-500">Lluvia Actual / 24h</div>
+                <div class="font-mono font-bold text-sky-800 mt-0.5">${d ? d.current.rainNow.toFixed(1) + ' / ' + d.current.rain24h.toFixed(1) + ' mm' : '--'}</div>
+              </div>
+              <div class="p-2.5 rounded-xl bg-slate-50 border border-slate-200">
+                <div class="text-[10px] text-slate-500">Humedad Suelo</div>
+                <div class="font-mono font-bold text-emerald-800 mt-0.5">${d && d.current.soilPct !== null ? d.current.soilPct.toFixed(1) + '%' : '--'}</div>
+              </div>
+              <div class="p-2.5 rounded-xl bg-slate-50 border border-slate-200">
+                <div class="text-[10px] text-slate-500">Temp / HR / Viento</div>
+                <div class="font-mono font-semibold text-slate-800 mt-0.5">${d ? (d.current.temp ?? '--') + '°C · ' + (d.current.rh ?? '--') + '%' : '--'}</div>
+              </div>
+            </div>
+            <div class="flex items-center justify-between pt-1 text-[11px]">
+              <span class="font-mono text-slate-400">${st.lat.toFixed(4)}, ${st.lon.toFixed(4)}</span>
+              <button type="button" onclick="flyToStation('${st.id}')" class="font-semibold text-blue-700 hover:underline cursor-pointer">Enfocar en mapa</button>
+            </div>
+          </div>
+        `;
+      }).join('');
+    }
+
+    /* ----- PÁGINA 3: HIDROLOGÍA Y LLUVIA (CHART.JS) ----- */
+    function selectHydroStation(id) {
+      state.selectedHydro = id;
+      renderHydrologyView();
+    }
+
+    function renderHydrologyView() {
+      const st = STATIONS.find(s => s.id === state.selectedHydro) || STATIONS[2];
+      const d = state.stations[st.id];
+
+      document.querySelectorAll('.hydro-st-btn').forEach(btn => {
+        const active = btn.getAttribute('data-hydro-st') === st.id;
+        btn.className = active
+          ? 'hydro-st-btn px-4 py-3 rounded-xl text-left bg-[#0B1F3A] text-white shadow-sm transition-all cursor-pointer'
+          : 'hydro-st-btn px-4 py-3 rounded-xl text-left bg-slate-50 hover:bg-slate-100 text-slate-700 border border-slate-200 transition-all cursor-pointer';
+      });
+
+      document.getElementById('hydroActiveTitle').textContent = `${st.code} · ${st.name} (${st.tramo})`;
+      document.getElementById('hydroActiveMeta').textContent = `Comunidades: ${st.communities} · Coord: ${st.lat.toFixed(4)}, ${st.lon.toFixed(4)}`;
+
+      const badge = document.getElementById('hydroActiveBadge');
+      if (!d) {
+        badge.textContent = 'SIN DATOS';
+        return;
+      }
+
+      const lv = stationAlertLevel(d);
+      const pal = alertPalette(lv);
+      badge.textContent = pal.label;
+      badge.className = `px-2.5 py-0.5 rounded-full text-xs font-bold ${pal.pill}`;
+      document.getElementById('hydroMetricQ').textContent = `Caudal: ${d.current.discharge.toFixed(2)} m³/s`;
+      document.getElementById('hydroMetricR24').textContent = `Lluvia 24h: ${d.current.rain24h.toFixed(1)} mm`;
+      document.getElementById('hydroMetricSoil').textContent = `Suelo: ${d.current.soilPct !== null ? d.current.soilPct.toFixed(1) + '%' : '--'}`;
+
+      // Gráfica A: Hidrograma GloFAS v4
+      const ctxF = document.getElementById('chartFlood').getContext('2d');
+      if (floodChart) floodChart.destroy();
+      const labelsF = d.series.dailyTime.map(dt => dt.slice(5));
+      const n = labelsF.length;
+      const th = state.thresholds;
+
+      floodChart = new Chart(ctxF, {
+        type: 'line',
+        data: {
+          labels: labelsF,
+          datasets: [
+            {
+              label: 'Caudal Real / Pronóstico (m³/s)',
+              data: d.series.dailyDischarge,
+              borderColor: '#0B1F3A',
+              backgroundColor: 'rgba(11, 31, 58, 0.12)',
+              borderWidth: 2.5,
+              fill: true,
+              tension: 0.25,
+              pointRadius: 3.5
+            },
+            {
+              label: 'Máximo Modelo GloFAS (m³/s)',
+              data: d.series.dailyDischargeMax,
+              borderColor: '#0284C7',
+              borderWidth: 1.6,
+              borderDash: [5, 4],
+              fill: false,
+              tension: 0.25,
+              pointRadius: 2
+            },
+            {
+              label: `Referencia Normal (< ${th.amarilla.discharge})`,
+              data: Array(n).fill(Math.max(1, Number((th.amarilla.discharge * 0.5).toFixed(1)))),
+              borderColor: '#16A34A',
+              borderWidth: 1.2,
+              borderDash: [3, 4],
+              pointRadius: 0
+            },
+            {
+              label: `Umbral Amarilla (${th.amarilla.discharge} m³/s)`,
+              data: Array(n).fill(th.amarilla.discharge),
+              borderColor: '#CA8A04',
+              borderWidth: 1.5,
+              borderDash: [5, 4],
+              pointRadius: 0
+            },
+            {
+              label: `Umbral Naranja (${th.naranja.discharge} m³/s)`,
+              data: Array(n).fill(th.naranja.discharge),
+              borderColor: '#EA580C',
+              borderWidth: 1.5,
+              borderDash: [5, 4],
+              pointRadius: 0
+            },
+            {
+              label: `Umbral Roja (${th.roja.discharge} m³/s)`,
+              data: Array(n).fill(th.roja.discharge),
+              borderColor: '#DC2626',
+              borderWidth: 1.8,
+              borderDash: [6, 3],
+              pointRadius: 0
+            }
+          ]
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          interaction: { mode: 'index', intersect: false },
+          plugins: { legend: { position: 'bottom', labels: { boxWidth: 12, font: { size: 11 } } } },
+          scales: {
+            y: { beginAtZero: true, title: { display: true, text: 'Caudal (m³/s)' }, grid: { color: '#E2E8F0' } },
+            x: { grid: { display: false } }
+          }
+        }
+      });
+
+      // Gráfica B: Precipitación últimas 24h + Humedad de suelo
+      const ctxR = document.getElementById('chartRain24h').getContext('2d');
+      if (rainChart) rainChart.destroy();
+      const labelsR = d.series.last24Time.map(t => t.slice(11, 16));
+
+      rainChart = new Chart(ctxR, {
+        data: {
+          labels: labelsR,
+          datasets: [
+            {
+              type: 'bar',
+              label: 'Precipitación Horaria Real (mm)',
+              data: d.series.last24Rain,
+              backgroundColor: 'rgba(2, 132, 199, 0.60)',
+              borderColor: '#0284C7',
+              borderWidth: 1,
+              borderRadius: 4,
+              yAxisID: 'yRain'
+            },
+            {
+              type: 'line',
+              label: 'Humedad del Suelo (%)',
+              data: d.series.last24Soil,
+              borderColor: '#16A34A',
+              backgroundColor: 'rgba(22, 163, 74, 0.08)',
+              borderWidth: 2,
+              tension: 0.3,
+              pointRadius: 2,
+              yAxisID: 'ySoil'
+            }
+          ]
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          interaction: { mode: 'index', intersect: false },
+          plugins: { legend: { position: 'bottom', labels: { boxWidth: 12, font: { size: 11 } } } },
+          scales: {
+            x: { grid: { display: false } },
+            yRain: { type: 'linear', position: 'left', beginAtZero: true, title: { display: true, text: 'Lluvia (mm)' }, grid: { color: '#E2E8F0' } },
+            ySoil: { type: 'linear', position: 'right', beginAtZero: true, suggestedMax: 60, title: { display: true, text: 'Humedad Suelo (%)' }, grid: { drawOnChartArea: false } }
+          }
+        }
+      });
+    }
+
+    /* -------------------------------------------------------------------------
+     * 9. PÁGINA 4: DIRECTORIO DE CONTACTOS CLAVE (+503)
+     * ------------------------------------------------------------------------- */
+    function renderContactsDirectory() {
+      const container = document.getElementById('contactsListContainer');
+      const countEl = document.getElementById('contactsCountText');
+      const prioCount = state.contacts.filter(c => c.priority).length;
+      countEl.textContent = `${state.contacts.length} contacto(s) registrado(s) · ${prioCount} en despacho prioritario`;
+
+      if (!state.contacts.length) {
+        container.innerHTML = '<div class="p-8 text-center text-sm text-slate-400">No hay contactos registrados todavía. Agrega tu primer contacto clave (+503) en el formulario.</div>';
+        return;
+      }
+
+      container.innerHTML = state.contacts.map(c => {
+        const isConfirmingDel = state.pendingDeleteContactId === c.id;
+        return `
+          <div class="p-4 sm:px-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-slate-50/80 transition-colors">
+            <div class="space-y-1">
+              <div class="flex flex-wrap items-center gap-2">
+                <span class="text-sm font-bold text-slate-900">${esc(c.name)}</span>
+                ${c.priority
+                  ? '<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-red-50 text-red-700 border border-red-200">Prioritario</span>'
+                  : '<span class="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-slate-100 text-slate-600">Secundario</span>'}
+              </div>
+              <div class="text-xs text-slate-600">
+                <strong>${esc(c.role)}</strong> · ${esc(c.zone)}
+              </div>
+              <div class="flex flex-wrap items-center gap-3 text-xs font-mono text-slate-500">
+                <span>Tel: <strong class="text-slate-800">${esc(c.phone)}</strong></span>
+                ${c.telegramId ? `<span>TG ID: <strong class="text-sky-700">${esc(c.telegramId)}</strong></span>` : ''}
+              </div>
+            </div>
+            <div class="flex items-center gap-2 shrink-0">
+              <button type="button" onclick="editContact('${c.id}')" class="px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-xs font-semibold text-slate-700 cursor-pointer">
+                Editar
+              </button>
+              <button type="button" onclick="deleteContactSafe('${c.id}')" class="px-3 py-1.5 rounded-lg ${isConfirmingDel ? 'bg-red-600 text-white' : 'bg-white hover:bg-red-50 text-red-700 border border-red-200'} text-xs font-semibold cursor-pointer">
+                ${isConfirmingDel ? '¿Confirmar?' : 'Eliminar'}
+              </button>
+            </div>
+          </div>
+        `;
+      }).join('');
+    }
+
+    function saveContact(evt) {
+      evt.preventDefault();
+      const id = document.getElementById('contactIdInput').value;
+      const contact = {
+        id: id || ('ct-' + Date.now()),
+        name: document.getElementById('cName').value.trim(),
+        role: document.getElementById('cRole').value.trim(),
+        zone: document.getElementById('cZone').value.trim(),
+        phone: document.getElementById('cPhone').value.trim(),
+        telegramId: document.getElementById('cTelegram').value.trim(),
+        priority: document.getElementById('cPriority').checked
+      };
+
+      if (!contact.name || !contact.phone) {
+        showToast('Completa al menos nombre y teléfono.', 'warn');
+        return;
+      }
+
+      if (id) {
+        const idx = state.contacts.findIndex(c => c.id === id);
+        if (idx !== -1) state.contacts[idx] = contact;
+        showToast('Contacto actualizado correctamente.', 'success');
+      } else {
+        state.contacts.unshift(contact);
+        showToast('Contacto clave agregado al directorio.', 'success');
+      }
+
+      writeStorage(KEYS.CONTACTS, state.contacts);
+      resetContactForm();
+      renderContactsDirectory();
+      renderDispatchContacts();
+    }
+
+    function editContact(id) {
+      const c = state.contacts.find(x => x.id === id);
+      if (!c) return;
+      document.getElementById('contactIdInput').value = c.id;
+      document.getElementById('cName').value = c.name;
+      document.getElementById('cRole').value = c.role;
+      document.getElementById('cZone').value = c.zone;
+      document.getElementById('cPhone').value = c.phone;
+      document.getElementById('cTelegram').value = c.telegramId || '';
+      document.getElementById('cPriority').checked = Boolean(c.priority);
+      document.getElementById('contactFormTitle').textContent = 'Editar Contacto Clave';
+      document.getElementById('btnSaveContactText').textContent = 'Actualizar Contacto';
+      document.getElementById('btnCancelEdit').classList.remove('hidden');
+    }
+
+    function resetContactForm() {
+      document.getElementById('contactForm').reset();
+      document.getElementById('contactIdInput').value = '';
+      document.getElementById('cPriority').checked = true;
+      document.getElementById('contactFormTitle').textContent = 'Registrar Contacto Clave (+503)';
+      document.getElementById('btnSaveContactText').textContent = 'Guardar Contacto en Directorio';
+      document.getElementById('btnCancelEdit').classList.add('hidden');
+    }
+
+    function deleteContactSafe(id) {
+      if (state.pendingDeleteContactId !== id) {
+        state.pendingDeleteContactId = id;
+        renderContactsDirectory();
+        setTimeout(() => {
+          if (state.pendingDeleteContactId === id) {
+            state.pendingDeleteContactId = null;
+            renderContactsDirectory();
+          }
+        }, 4000);
+        return;
+      }
+      state.pendingDeleteContactId = null;
+      state.contacts = state.contacts.filter(c => c.id !== id);
+      writeStorage(KEYS.CONTACTS, state.contacts);
+      renderContactsDirectory();
+      renderDispatchContacts();
+      showToast('Contacto eliminado del directorio.', 'info');
+    }
+
+    function exportContactsJson() {
+      const blob = new Blob([JSON.stringify(state.contacts, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `SAT_RGSM_Contactos_${getTodaySV()}.json`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+      showToast('Respaldo JSON de contactos descargado.', 'success');
+    }
+
+    function importContactsJson(evt) {
+      const file = evt.target.files && evt.target.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        try {
+          const parsed = JSON.parse(String(reader.result));
+          if (!Array.isArray(parsed)) throw new Error('El archivo debe contener una lista JSON.');
+          const clean = parsed.filter(x => x && x.name && x.phone).map((x, idx) => ({
+            id: x.id || ('imp-' + Date.now() + '-' + idx),
+            name: String(x.name),
+            role: String(x.role || 'Contacto Clave'),
+            zone: String(x.zone || 'San Miguel'),
+            phone: String(x.phone),
+            telegramId: String(x.telegramId || ''),
+            priority: x.priority !== false
+          }));
+          state.contacts = clean;
+          writeStorage(KEYS.CONTACTS, state.contacts);
+          renderContactsDirectory();
+          renderDispatchContacts();
+          showToast(`Importados ${clean.length} contacto(s) correctamente.`, 'success');
+        } catch (err) {
+          showToast(`Error al importar JSON: ${err.message}`, 'error');
+        }
+        evt.target.value = '';
+      };
+      reader.readAsText(file);
+    }
+
+    /* -------------------------------------------------------------------------
+     * 10. PÁGINA 5: DESPACHO DE ALERTAS (BOLETÍN, NTFY, SMS/WA, TELEGRAM, UMBRALES)
+     * ------------------------------------------------------------------------- */
+    function initDispatchInputs() {
+      // URL Pública (autodetecta HTTPS si está en GitHub Pages)
+      const savedUrl = localStorage.getItem(KEYS.PUBLIC_URL);
+      let defaultUrl = savedUrl || '';
+      if (!defaultUrl && (window.location.protocol === 'https:' || window.location.protocol === 'http:')) {
+        defaultUrl = window.location.origin + window.location.pathname;
+      }
+      document.getElementById('publicPortalUrl').value = defaultUrl;
+
+      // Canal SMS Gateway privado
+      const gwTopic = localStorage.getItem(KEYS.SMS_GW) || '';
+      document.getElementById('smsGatewayTopic').value = gwTopic;
+
+      updateBulletinUrlPreview();
+    }
+
+    function loadThresholdInputs() {
+      const th = state.thresholds;
+      document.getElementById('thAmQ').value = th.amarilla.discharge;
+      document.getElementById('thAmR').value = th.amarilla.rainHour;
+      document.getElementById('thNaQ').value = th.naranja.discharge;
+      document.getElementById('thNaR').value = th.naranja.rainHour;
+      document.getElementById('thRoQ').value = th.roja.discharge;
+      document.getElementById('thRoR').value = th.roja.rainHour;
+    }
+
+    function saveThresholds() {
+      const vals = {
+        amarilla: { discharge: parseFloat(document.getElementById('thAmQ').value), rainHour: parseFloat(document.getElementById('thAmR').value) },
+        naranja:  { discharge: parseFloat(document.getElementById('thNaQ').value), rainHour: parseFloat(document.getElementById('thNaR').value) },
+        roja:     { discharge: parseFloat(document.getElementById('thRoQ').value), rainHour: parseFloat(document.getElementById('thRoR').value) }
+      };
+      const allNums = [vals.amarilla.discharge, vals.amarilla.rainHour, vals.naranja.discharge, vals.naranja.rainHour, vals.roja.discharge, vals.roja.rainHour];
+      if (allNums.some(n => !Number.isFinite(n) || n < 0)) {
+        showToast('Ingresa valores numéricos válidos para los umbrales.', 'warn');
+        return;
+      }
+      state.thresholds = vals;
+      writeStorage(KEYS.THRESHOLDS, vals);
+      evaluateBasinAlert();
+      renderEverything();
+      logEvent('TELEMETRIA', 'Umbrales', `Umbrales recalibrados: Amarilla ${vals.amarilla.discharge}m³/s, Naranja ${vals.naranja.discharge}m³/s, Roja ${vals.roja.discharge}m³/s.`);
+      showToast(`Umbrales guardados. Estado de cuenca: ${state.basinAlert.level}.`, 'success');
+    }
+
+    function restoreOfficialThresholds() {
+      state.thresholds = JSON.parse(JSON.stringify(OFFICIAL_THRESHOLDS));
+      writeStorage(KEYS.THRESHOLDS, state.thresholds);
+      loadThresholdInputs();
+      evaluateBasinAlert();
+      renderEverything();
+      showToast('Umbrales oficiales restaurados.', 'info');
+    }
+
+    function savePublicUrl() {
+      localStorage.setItem(KEYS.PUBLIC_URL, document.getElementById('publicPortalUrl').value.trim());
+      updateBulletinUrlPreview();
+      renderDispatchContacts();
+    }
+
+    function saveNtfySettings() {
+      const topic = document.getElementById('ntfyTopic').value.trim();
+      localStorage.setItem(KEYS.NTFY, topic);
+      updateNtfyAnchor(topic);
+      updateBulletinUrlPreview();
+    }
+
+    function updateNtfyAnchor(topic) {
+      const clean = topic || 'sat-rgsm-sanmiguel-alertas';
+      const a = document.getElementById('ntfyChannelAnchor');
+      a.href = `https://ntfy.sh/${encodeURIComponent(clean)}`;
+      a.textContent = `https://ntfy.sh/${clean}`;
+    }
+
+    function saveSmsGatewayTopic() {
+      localStorage.setItem(KEYS.SMS_GW, document.getElementById('smsGatewayTopic').value.trim());
+    }
+
+    function saveTelegramSettings() {
+      writeStorage(KEYS.TG, {
+        token: document.getElementById('tgBotToken').value.trim(),
+        chatId: document.getElementById('tgChatId').value.trim()
+      });
+    }
+
+    function autofillBulletinFromRealData(silent = false) {
+      const lv = document.getElementById('dispatchSeverity').value;
+      const zone = document.getElementById('dispatchZone').value;
+      const q = state.basinAlert.maxQ ? state.basinAlert.maxQ.toFixed(2) : '0.00';
+      const rNow = state.basinAlert.maxRainNow ? state.basinAlert.maxRainNow.toFixed(1) : '0.0';
+      const r24 = state.basinAlert.maxRain24h ? state.basinAlert.maxRain24h.toFixed(1) : '0.0';
+
+      const instructions = {
+        AMARILLA: 'Mantenga vigilancia preventiva, evite cruzar quebradas o zonas bajas del cauce y revise su plan familiar.',
+        NARANJA:  'Prepare mochila de emergencia y documentos personales; manténgase listo para evacuación preventiva hacia albergues municipales.',
+        ROJA:     'Aléjese de inmediato del cauce y zonas bajas del Río Grande de San Miguel y evacúe hacia un punto seguro o albergue municipal.'
+      };
+
+      document.getElementById('dispatchMessage').value =
+        `Se detecta condición inusual en ${zone}. Lecturas reales actuales: caudal máximo ${q} m³/s (GloFAS v4), lluvia actual ${rNow} mm/h y acumulado 24h de ${r24} mm. ${instructions[lv] || instructions.ROJA}`;
+
+      updateBulletinUrlPreview();
+      renderDispatchContacts();
+      if (!silent) showToast('Boletín autocompletado con las lecturas reales actuales.', 'info');
+    }
+
+    function getCurrentBulletinPayload() {
+      const nivel = document.getElementById('dispatchSeverity').value || 'ROJA';
+      const zona = document.getElementById('dispatchZone').value || 'Cuenca del Río Grande de San Miguel';
+      const msg = document.getElementById('dispatchMessage').value.trim() || 'Anomalía hidrológica detectada en el Río Grande de San Miguel. Atienda indicaciones de Protección Civil.';
+      const caudal = state.basinAlert.maxQ ? state.basinAlert.maxQ.toFixed(2) : '0.00';
+      const lluvia = state.basinAlert.maxRainNow ? state.basinAlert.maxRainNow.toFixed(1) : '0.0';
+      const ts = fmtDateTimeSV();
+      const ntfy = (localStorage.getItem(KEYS.NTFY) || 'sat-rgsm-sanmiguel-alertas').trim();
+      return { nivel, zona, msg, caudal, lluvia, ts, ntfy };
+    }
+
+    function buildEmergencyBulletinUrl(payload = null) {
+      const p = payload || getCurrentBulletinPayload();
+      const base = (document.getElementById('publicPortalUrl').value || '').trim();
+      const params = new URLSearchParams({
+        boletin: '1',
+        nivel: p.nivel,
+        zona: p.zona,
+        msg: p.msg.slice(0, 320),
+        caudal: p.caudal,
+        lluvia: p.lluvia,
+        ts: p.ts
+      });
+      if (p.ntfy) params.set('ntfy', p.ntfy);
+      if (!base) return `?${params.toString()}`;
+      const cleanBase = base.split('?')[0];
+      return `${cleanBase}?${params.toString()}`;
+    }
+
+    function isValidHttpUrl(urlStr) {
+      return /^https?:\/\/.+/i.test(urlStr);
+    }
+
+    function updateBulletinUrlPreview() {
+      const url = buildEmergencyBulletinUrl();
+      document.getElementById('generatedBulletinLinkPreview').textContent = `Enlace del boletín: ${url}`;
+    }
+
+    function onBulletinFieldChange() {
+      updateBulletinUrlPreview();
+      renderDispatchContacts();
+    }
+
+    function copyBulletinUrl() {
+      const url = buildEmergencyBulletinUrl();
+      const ta = document.createElement('textarea');
+      ta.value = url;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      try {
+        document.execCommand('copy');
+        showToast('Enlace de Pantalla de Emergencia copiado.', 'success');
+      } catch (_) {
+        showToast('No se pudo copiar el enlace.', 'error');
+      }
+      document.body.removeChild(ta);
+    }
+
+    function formatPlainBulletinText(payload, includeUrl = true) {
+      const url = buildEmergencyBulletinUrl(payload);
+      const lines = [
+        `🚨 ALERTA ${payload.nivel} | SAT-RGSM (SAN MIGUEL)`,
+        `Zona: ${payload.zona}`,
+        `Hora: ${payload.ts}`,
+        `Lecturas reales: Caudal ${payload.caudal} m³/s | Lluvia ${payload.lluvia} mm/h`,
+        ``,
+        `${payload.msg}`
+      ];
+      if (includeUrl && isValidHttpUrl(url)) {
+        lines.push(``, `Abrir Pantalla de Emergencia e instrucciones:`, url);
+      }
+      return lines.join('\n');
+    }
+
+    /* ----- BLOQUE B: NTFY.SH PRIORIDAD MÁXIMA (5 / URGENT) ----- */
+    async function dispatchNtfyUrgent() {
+      const topic = document.getElementById('ntfyTopic').value.trim();
+      const statusBox = document.getElementById('ntfyStatusBox');
+      if (!topic) {
+        showToast('Ingresa un nombre de canal ntfy.sh.', 'warn');
+        return;
+      }
+
+      const payload = getCurrentBulletinPayload();
+      const bulletinUrl = buildEmergencyBulletinUrl(payload);
+      const bodyText = formatPlainBulletinText(payload, true);
+
+      const headers = {
+        'Title': stripToAscii(`ALERTA ${payload.nivel} SAT-RGSM - ${payload.zona}`).slice(0, 120),
+        'Priority': '5',
+        'Tags': 'rotating_light,warning'
+      };
+      if (isValidHttpUrl(bulletinUrl)) {
+        headers['Click'] = bulletinUrl;
+        headers['Actions'] = `view, Abrir Alerta de Emergencia, ${bulletinUrl}, clear=true`;
+      }
+
+      statusBox.classList.remove('hidden');
+      statusBox.className = 'p-3 rounded-xl border border-slate-200 bg-slate-50 text-slate-600 text-xs font-mono';
+      statusBox.textContent = `Enviando Push Prioridad 5 a https://ntfy.sh/${topic}...`;
+
+      try {
+        const t0 = performance.now();
+        const res = await fetch(`https://ntfy.sh/${encodeURIComponent(topic)}`, {
+          method: 'POST',
+          headers,
+          body: bodyText
+        });
+        const rtt = Math.round(performance.now() - t0);
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+
+        statusBox.className = 'p-3 rounded-xl border border-emerald-200 bg-emerald-50 text-emerald-900 text-xs font-mono';
+        statusBox.textContent = `✓ Push Prioridad 5 enviado (${rtt} ms) | Canal: ${topic} | ID: ${data.id || 'OK'}`;
+        logEvent('DESPACHO', `ntfy.sh (${topic})`, `Alerta Push Prioridad 5 (${payload.nivel}) enviada para ${payload.zona} (${rtt} ms).`);
+        showToast(`Notificación Push urgente enviada (${rtt} ms).`, 'success');
+      } catch (err) {
+        statusBox.className = 'p-3 rounded-xl border border-red-200 bg-red-50 text-red-900 text-xs font-mono';
+        statusBox.textContent = `✗ Error enviando a ntfy.sh: ${err.message}`;
+        logEvent('DESPACHO', `ntfy.sh (${topic})`, `Error de envío: ${err.message}`);
+        showToast(`Error en ntfy.sh: ${err.message}`, 'error');
+      }
+    }
+
+    async function testNativeBrowserNotification() {
+      if (!('Notification' in window)) {
+        showToast('Este navegador no soporta la API de Notificaciones.', 'warn');
+        return;
+      }
+      let perm = Notification.permission;
+      if (perm === 'default') perm = await Notification.requestPermission();
+      if (perm !== 'granted') {
+        showToast('Permiso de notificaciones denegado en el navegador.', 'warn');
+        return;
+      }
+      const p = getCurrentBulletinPayload();
+      const notif = new Notification(`ALERTA ${p.nivel} · SAT-RGSM San Miguel`, {
+        body: `${p.zona} — Caudal ${p.caudal} m³/s · ${p.msg.slice(0, 120)}`,
+        requireInteraction: true
+      });
+      notif.onclick = () => {
+        window.focus();
+        openWeaOverlay(p, false);
+      };
+      logEvent('DESPACHO', 'Notificación Navegador', `Prueba de notificación nativa disparada (${p.nivel}).`);
+      showToast('Notificación nativa del navegador disparada.', 'success');
+    }
+
+    /* ----- BLOQUE C: CONTACTOS (+503) SMS, WHATSAPP Y COLA SMS GATEWAY ----- */
+    function renderDispatchContacts() {
+      const grid = document.getElementById('dispatchContactsGrid');
+      const priorityContacts = state.contacts.filter(c => c.priority);
+      const list = priorityContacts.length ? priorityContacts : state.contacts;
+
+      if (!list.length) {
+        grid.innerHTML = '<div class="col-span-full p-6 rounded-xl bg-slate-50 border border-slate-200 text-center text-xs text-slate-500">No tienes contactos registrados. Ve a la Página 4 ("Contactos Clave (+503)") para agregar los números importantes.</div>';
+        return;
+      }
+
+      const payload = getCurrentBulletinPayload();
+      const fullText = formatPlainBulletinText(payload, true);
+      const encodedText = encodeURIComponent(fullText);
+
+      grid.innerHTML = list.map(c => {
+        const phone = sanitizePhoneSV(c.phone);
+        const smsHref = `sms:${phone.sms}?body=${encodedText}`;
+        const waHref = `https://wa.me/${phone.wa}?text=${encodedText}`;
+        return `
+          <div class="p-4 rounded-xl bg-slate-50 border border-slate-200 flex flex-col justify-between gap-3">
+            <div>
+              <div class="flex items-center justify-between gap-2">
+                <span class="text-sm font-bold text-slate-900">${esc(c.name)}</span>
+                <span class="font-mono text-xs font-semibold text-slate-600">${esc(c.phone)}</span>
+              </div>
+              <div class="text-xs text-slate-500 mt-0.5">${esc(c.role)} · ${esc(c.zone)}</div>
+            </div>
+            <div class="grid grid-cols-2 gap-2">
+              <a href="${smsHref}" onclick="recordManualPhoneDispatch('SMS', '${esc(c.name)}', '${esc(c.phone)}')" class="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-[#0B1F3A] hover:bg-[#14325B] text-white text-xs font-bold transition-colors">
+                <i data-lucide="message-square" class="w-3.5 h-3.5"></i>
+                <span>Enviar SMS</span>
+              </a>
+              <a href="${waHref}" target="_blank" rel="noopener" onclick="recordManualPhoneDispatch('WhatsApp', '${esc(c.name)}', '${esc(c.phone)}')" class="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold transition-colors">
+                <i data-lucide="message-circle" class="w-3.5 h-3.5"></i>
+                <span>Enviar WhatsApp</span>
+              </a>
+            </div>
+          </div>
+        `;
+      }).join('');
+      if (window.lucide) lucide.createIcons();
+    }
+
+    function recordManualPhoneDispatch(channel, contactName, phone) {
+      const p = getCurrentBulletinPayload();
+      logEvent('DESPACHO', `${channel} (${phone})`, `Despacho ${channel} iniciado hacia ${contactName} (${p.nivel} - ${p.zona}).`);
+    }
+
+    async function dispatchSmsGatewayQueue() {
+      const gwTopic = document.getElementById('smsGatewayTopic').value.trim();
+      const box = document.getElementById('smsGatewayStatus');
+      if (!gwTopic) {
+        showToast('Configura primero un nombre de canal ntfy privado para tu Android SMS Gateway.', 'warn');
+        return;
+      }
+
+      const targets = state.contacts.filter(c => c.priority).map(c => ({
+        nombre: c.name,
+        telefono: sanitizePhoneSV(c.phone).sms,
+        zona: c.zone
+      }));
+      if (!targets.length) {
+        showToast('No hay contactos marcados como prioritarios.', 'warn');
+        return;
+      }
+
+      const p = getCurrentBulletinPayload();
+      const queueJson = {
+        tipo: 'SAT_RGSM_SMS_QUEUE',
+        nivel: p.nivel,
+        zona: p.zona,
+        timestamp: p.ts,
+        mensaje: formatPlainBulletinText(p, true),
+        destinatarios: targets
+      };
+
+      box.classList.remove('hidden');
+      box.className = 'p-2.5 rounded-xl border border-slate-200 bg-white text-slate-600 text-xs font-mono';
+      box.textContent = `Enviando cola JSON (${targets.length} números) a ntfy.sh/${gwTopic}...`;
+
+      try {
+        const res = await fetch(`https://ntfy.sh/${encodeURIComponent(gwTopic)}`, {
+          method: 'POST',
+          headers: {
+            'Title': stripToAscii(`SMS_QUEUE_${p.nivel}_${targets.length}`),
+            'Priority': '5'
+          },
+          body: JSON.stringify(queueJson)
+        });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        box.className = 'p-2.5 rounded-xl border border-emerald-200 bg-emerald-50 text-emerald-900 text-xs font-mono';
+        box.textContent = `✓ Cola SMS Gateway despachada (${targets.length} números prioritarios) hacia canal privado ${gwTopic}.`;
+        logEvent('DESPACHO', `SMS Gateway (${gwTopic})`, `Cola JSON enviada para ${targets.length} números prioritarios (+503).`);
+        showToast(`Cola SMS Gateway enviada para ${targets.length} contacto(s).`, 'success');
+      } catch (err) {
+        box.className = 'p-2.5 rounded-xl border border-red-200 bg-red-50 text-red-900 text-xs font-mono';
+        box.textContent = `✗ Error enviando cola SMS Gateway: ${err.message}`;
+        showToast(`Error en SMS Gateway: ${err.message}`, 'error');
+      }
+    }
+
+    /* ----- BLOQUE D: TELEGRAM REAL ----- */
+    async function dispatchTelegramAlert() {
+      const token = document.getElementById('tgBotToken').value.trim();
+      const mainChatId = document.getElementById('tgChatId').value.trim();
+      const box = document.getElementById('tgStatusBox');
+
+      // Recolectar Chat ID principal + cualquier contacto prioritario con Telegram ID
+      const chatIds = new Set();
+      if (mainChatId) chatIds.add(mainChatId);
+      state.contacts.filter(c => c.priority && c.telegramId).forEach(c => chatIds.add(c.telegramId.trim()));
+
+      if (!token || !chatIds.size) {
+        showToast('Ingresa tu Bot Token y al menos un Chat ID de Telegram.', 'warn');
+        return;
+      }
+
+      const payload = getCurrentBulletinPayload();
+      const text = formatPlainBulletinText(payload, true) + '\n\nResponda "CONFIRMADO" en este chat para registrar su acuse de recibo (ACK).';
+
+      box.classList.remove('hidden');
+      box.className = 'p-3 rounded-xl border border-slate-200 bg-slate-50 text-slate-600 text-xs font-mono';
+      box.textContent = `Enviando alerta real por Telegram a ${chatIds.size} chat(s)...`;
+
+      try {
+        const t0 = performance.now();
+        const sendResults = await Promise.all([...chatIds].map(async cid => {
+          const res = await fetch(`https://api.telegram.org/bot${encodeURIComponent(token)}/sendMessage`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ chat_id: cid, text })
+          });
+          const data = await res.json();
+          if (!res.ok || !data.ok) throw new Error(`Chat ${cid}: ${data.description || res.status}`);
+          return { cid, msgId: data.result.message_id };
+        }));
+        const rtt = Math.round(performance.now() - t0);
+
+        box.className = 'p-3 rounded-xl border border-emerald-200 bg-emerald-50 text-emerald-900 text-xs font-mono';
+        box.textContent = `✓ Telegram OK (${rtt} ms) | Enviado a ${sendResults.length} chat(s): ` + sendResults.map(r => `${r.cid} (#${r.msgId})`).join(', ');
+        logEvent('DESPACHO', 'Telegram Bot API', `Alerta ${payload.nivel} enviada a ${sendResults.length} chat(s) en ${rtt} ms.`);
+        showToast('Alerta real enviada por Telegram.', 'success');
+      } catch (err) {
+        box.className = 'p-3 rounded-xl border border-red-200 bg-red-50 text-red-900 text-xs font-mono';
+        box.textContent = `✗ Error Telegram: ${err.message}`;
+        logEvent('DESPACHO', 'Telegram Bot API', `Error de envío: ${err.message}`);
+        showToast(`Error Telegram: ${err.message}`, 'error');
+      }
+    }
+
+    async function pollTelegramConfirmations() {
+      const token = document.getElementById('tgBotToken').value.trim();
+      const box = document.getElementById('tgStatusBox');
+      if (!token) {
+        showToast('Ingresa tu Bot Token para consultar confirmaciones.', 'warn');
+        return;
+      }
+      box.classList.remove('hidden');
+      box.className = 'p-3 rounded-xl border border-slate-200 bg-slate-50 text-slate-600 text-xs font-mono';
+      box.textContent = 'Consultando getUpdates en Telegram Bot API...';
+
+      try {
+        const res = await fetch(`https://api.telegram.org/bot${encodeURIComponent(token)}/getUpdates?limit=15`);
+        const data = await res.json();
+        if (!res.ok || !data.ok) throw new Error(data.description || `HTTP ${res.status}`);
+
+        const msgs = (data.result || []).filter(u => u.message && u.message.text);
+        if (!msgs.length) {
+          box.className = 'p-3 rounded-xl border border-amber-200 bg-amber-50 text-amber-900 text-xs font-mono';
+          box.textContent = 'Sin mensajes recientes en getUpdates. Envía "CONFIRMADO" al bot desde tu celular y vuelve a consultar.';
+          return;
+        }
+        const last = msgs[msgs.length - 1].message;
+        const sender = [last.from?.first_name, last.from?.last_name].filter(Boolean).join(' ') || 'Usuario';
+        const timeStr = fmtDateTimeSV(last.date * 1000);
+
+        box.className = 'p-3 rounded-xl border border-emerald-200 bg-emerald-50 text-emerald-900 text-xs font-mono';
+        box.textContent = `✓ ACK REAL | ${sender} (Chat ${last.chat.id}) | ${timeStr} | "${last.text}"`;
+        logEvent('ACK', `Telegram (${sender})`, `Confirmación recibida: "${last.text}" (${timeStr}).`);
+        showToast(`Confirmación real de ${sender}: "${last.text}"`, 'success');
+      } catch (err) {
+        box.className = 'p-3 rounded-xl border border-red-200 bg-red-50 text-red-900 text-xs font-mono';
+        box.textContent = `✗ Error getUpdates: ${err.message}`;
+        showToast(`Error consultando Telegram: ${err.message}`, 'error');
+      }
+    }
+
+    /* -------------------------------------------------------------------------
+     * 11. PÁGINA 6: TABLA DE PROTOCOLOS OFICIALES DE PROTECCIÓN CIVIL SV
+     * ------------------------------------------------------------------------- */
+    function renderProtocolsTable() {
+      const th = state.thresholds;
+      const active = state.basinAlert.level;
+      const rows = [
+        {
+          lv: 'VERDE',
+          crit: `Caudal < ${th.amarilla.discharge} m³/s y lluvia < ${th.amarilla.rainHour} mm/h`,
+          coe: 'Monitoreo continuo 24/7 en SAT-RGSM, verificación de enlaces y mantenimiento de directorio.',
+          pop: 'Mantenerse informado por canales oficiales y revisar plan familiar de protección.'
+        },
+        {
+          lv: 'AMARILLA',
+          crit: `Caudal ≥ ${th.amarilla.discharge} m³/s o lluvia ≥ ${th.amarilla.rainHour} mm/h`,
+          coe: 'Activar vigilancia intensiva del COE Municipal, emitir boletín preventivo y verificar albergues.',
+          pop: 'Vigilar bordas en Cantón La Canoa, El Delirio y Urbina; evitar cruzar ríos y quebradas.'
+        },
+        {
+          lv: 'NARANJA',
+          crit: `Caudal ≥ ${th.naranja.discharge} m³/s o lluvia ≥ ${th.naranja.rainHour} mm/h`,
+          coe: 'Sesión permanente del COE, despacho Push/SMS/WhatsApp/Telegram y apresto de evacuación.',
+          pop: 'Alistar mochila de emergencia, resguardar documentos y prepararse para evacuación preventiva.'
+        },
+        {
+          lv: 'ROJA',
+          crit: `Caudal ≥ ${th.roja.discharge} m³/s o lluvia ≥ ${th.roja.rainHour} mm/h`,
+          coe: 'Declaratoria de emergencia inmediata, evacuación asistida con PNC/FAES/Cruz Roja y confirmación ACK.',
+          pop: 'Evacuar de inmediato zonas bajas hacia albergues municipales y desconectar energía eléctrica.'
+        }
+      ];
+
+      document.getElementById('protocolsTableBody').innerHTML = rows.map(r => {
+        const pal = alertPalette(r.lv);
+        const current = r.lv === active;
+        return `
+          <tr class="${current ? 'bg-slate-50 ring-1 ring-inset ring-slate-300' : ''}">
+            <td class="py-4 px-5 align-top whitespace-nowrap">
+              <span class="inline-flex px-2.5 py-1 rounded-full text-xs font-bold ${pal.pill}">${pal.label}</span>
+              ${current ? '<div class="text-[10px] font-extrabold text-[#0B1F3A] mt-1.5 uppercase">● Estado Actual</div>' : ''}
+            </td>
+            <td class="py-4 px-4 align-top font-mono text-xs font-semibold text-slate-700">${esc(r.crit)}</td>
+            <td class="py-4 px-4 align-top text-slate-700 leading-relaxed">${esc(r.coe)}</td>
+            <td class="py-4 px-5 align-top text-slate-700 leading-relaxed">${esc(r.pop)}</td>
+          </tr>
+        `;
+      }).join('');
+    }
+
+    /* -------------------------------------------------------------------------
+     * 12. PANTALLA DE ALERTA DE EMERGENCIA ESTILO GOOGLE / WEA (853Hz + 960Hz)
+     * ------------------------------------------------------------------------- */
+    function getWeaActionInstructions(nivel) {
+      if (nivel === 'AMARILLA') {
+        return [
+          { icon: 'eye', title: '1. Mantenga vigilancia activa', desc: 'Observe el nivel de quebradas, drenajes y zonas ribereñas del Río Grande de San Miguel.' },
+          { icon: 'backpack', title: '2. Revise su plan familiar y mochila', desc: 'Tenga a la mano documentos personales, agua potable, linterna y cargador de celular.' },
+          { icon: 'radio', title: '3. Atienda solo fuentes oficiales', desc: 'Mantenga las notificaciones activas para recibir cualquier actualización de Protección Civil.' }
+        ];
+      }
+      if (nivel === 'NARANJA') {
+        return [
+          { icon: 'alert-octagon', title: '1. Prepárese para evacuar de inmediato', desc: 'Ubique la ruta segura más alta lejos de las márgenes del río y coordine con su familia.' },
+          { icon: 'briefcase-medical', title: '2. Aliste documentos, medicinas y mascotas', desc: 'Reúna DUI, medicamentos esenciales y desconecte aparatos en plantas bajas.' },
+          { icon: 'users', title: '3. Coordínese con su Comisión Comunal', desc: 'Reporte adultos mayores o personas con movilidad reducida para evacuación prioritaria.' }
+        ];
+      }
+      // ROJA por defecto
+      return [
+        { icon: 'footprints', title: '1. Aléjese de inmediato del cauce y zonas bajas', desc: 'No intente cruzar corrientes de agua ni puentes inundados en el Río Grande de San Miguel.' },
+        { icon: 'zap-off', title: '2. Desconecte la energía eléctrica y lleve documentos básicos', desc: 'Baje la caja térmica solo si está en zona seca; lleve únicamente lo indispensable.' },
+        { icon: 'home', title: '3. Diríjase al punto seguro o albergue municipal más cercano', desc: 'Siga las rutas señalizadas por Protección Civil y confirme su llegada a sus contactos clave.' }
+      ];
+    }
+
+    function openWeaPreviewFromForm() {
+      const payload = getCurrentBulletinPayload();
+      openWeaOverlay(payload, true);
+    }
+
+    function openWeaOverlay(data, userGesture = false) {
+      const nivel = (data.nivel || 'ROJA').toUpperCase();
+      state.currentWeaData = { ...data, nivel };
+
+      const overlay = document.getElementById('weaOverlay');
+      const bgThemes = {
+        ROJA:     'bg-gradient-to-b from-[#450A0A] via-[#991B1B] to-[#1C0505]',
+        NARANJA:  'bg-gradient-to-b from-[#431407] via-[#C2410C] to-[#1C0A03]',
+        AMARILLA: 'bg-gradient-to-b from-[#422006] via-[#A16207] to-[#1C1104]'
+      };
+      overlay.className = `fixed inset-0 z-[100] overflow-y-auto text-white ${bgThemes[nivel] || bgThemes.ROJA}`;
+
+      document.getElementById('weaMainTitle').textContent = `ALERTA ${nivel}`;
+      document.getElementById('weaZoneSubtitle').textContent = data.zona || 'Cuenca del Río Grande de San Miguel';
+      document.getElementById('weaTimestamp').textContent = data.ts || fmtDateTimeSV();
+      document.getElementById('weaMessageBody').textContent = data.msg || 'Condición crítica detectada en la cuenca del Río Grande de San Miguel.';
+      document.getElementById('weaCardLevel').textContent = nivel;
+      document.getElementById('weaCardDischarge').textContent = `${data.caudal ?? '--'} m³/s`;
+      document.getElementById('weaCardRain').textContent = `${data.lluvia ?? '--'} mm/h`;
+
+      // Reset botón confirmación
+      document.getElementById('weaConfirmAckLabel').textContent = 'Confirmar recepción de esta alerta';
+      document.getElementById('btnWeaConfirmAck').disabled = false;
+
+      // Render 3 instrucciones "QUÉ HACER AHORA"
+      const steps = getWeaActionInstructions(nivel);
+      const iconColor = nivel === 'ROJA' ? 'text-red-700 bg-red-50' : nivel === 'NARANJA' ? 'text-orange-700 bg-orange-50' : 'text-amber-700 bg-amber-50';
+      document.getElementById('weaActionSteps').innerHTML = steps.map(s => `
+        <div class="flex items-start gap-3 p-3 rounded-xl bg-slate-50 border border-slate-200">
+          <div class="w-9 h-9 rounded-xl ${iconColor} flex items-center justify-center shrink-0">
+            <i data-lucide="${s.icon}" class="w-5 h-5"></i>
+          </div>
+          <div>
+            <div class="text-sm font-extrabold text-slate-900">${esc(s.title)}</div>
+            <p class="text-xs text-slate-600 mt-0.5 leading-relaxed">${esc(s.desc)}</p>
+          </div>
+        </div>
+      `).join('');
+
+      document.body.style.overflow = 'hidden';
+      if (window.lucide) lucide.createIcons();
+
+      // Vibración real en móviles compatibles
+      if ('vibrate' in navigator) {
+        try { navigator.vibrate([500, 200, 500, 200, 800]); } catch (_) {}
+      }
+
+      // Intentar reproducir tono WEA (853 Hz + 960 Hz)
+      if (userGesture) {
+        startWeaTone();
+      } else {
+        // Si se abrió por URL directa, intenta iniciar audio y si el navegador bloquea autoplay muestra botón visible
+        startWeaTone(true);
+      }
+    }
+
+    function closeWeaOverlay() {
+      stopWeaTone();
+      if ('vibrate' in navigator) {
+        try { navigator.vibrate(0); } catch (_) {}
+      }
+      document.getElementById('weaOverlay').classList.add('hidden');
+      document.body.style.overflow = '';
+    }
+
+    // Doble tono oficial WEA / CMAS (853 Hz + 960 Hz simultáneos) con cadencia oficial
+    function startWeaTone(isAutoplayAttempt = false) {
+      if (weaToneRunning) return;
+      try {
+        const AudioCtx = window.AudioContext || window.webkitAudioContext;
+        if (!AudioCtx) return;
+        if (!weaAudioCtx) weaAudioCtx = new AudioCtx();
+
+        if (weaAudioCtx.state === 'suspended') {
+          weaAudioCtx.resume().catch(() => {});
+        }
+        if (isAutoplayAttempt && weaAudioCtx.state === 'suspended') {
+          updateWeaAudioButton(false, 'Toque el botón superior para activar la señal sonora WEA (autoplay restringido por el navegador)');
+          return;
+        }
+
+        weaOsc1 = weaAudioCtx.createOscillator();
+        weaOsc2 = weaAudioCtx.createOscillator();
+        weaGain = weaAudioCtx.createGain();
+
+        weaOsc1.type = 'sine';
+        weaOsc2.type = 'sine';
+        weaOsc1.frequency.setValueAtTime(853, weaAudioCtx.currentTime);
+        weaOsc2.frequency.setValueAtTime(960, weaAudioCtx.currentTime);
+
+        weaGain.gain.setValueAtTime(0.0001, weaAudioCtx.currentTime);
+        weaOsc1.connect(weaGain);
+        weaOsc2.connect(weaGain);
+        weaGain.connect(weaAudioCtx.destination);
+
+        weaOsc1.start();
+        weaOsc2.start();
+        weaToneRunning = true;
+
+        // Cadencia WEA: 2s ON, 1s OFF, 1s ON, 1s OFF, 1s ON, 2s OFF (ciclo de 8 segundos)
+        const scheduleCadence = () => {
+          if (!weaToneRunning || !weaAudioCtx || !weaGain) return;
+          const now = weaAudioCtx.currentTime;
+          const vol = 0.09;
+          weaGain.gain.cancelScheduledValues(now);
+          weaGain.gain.setValueAtTime(0.0001, now);
+          // Pulso 1: 2s
+          weaGain.gain.linearRampToValueAtTime(vol, now + 0.04);
+          weaGain.gain.setValueAtTime(vol, now + 2.0);
+          weaGain.gain.linearRampToValueAtTime(0.0001, now + 2.05);
+          // Pulso 2: 1s (3.0 -> 4.0)
+          weaGain.gain.setValueAtTime(0.0001, now + 3.0);
+          weaGain.gain.linearRampToValueAtTime(vol, now + 3.04);
+          weaGain.gain.setValueAtTime(vol, now + 4.0);
+          weaGain.gain.linearRampToValueAtTime(0.0001, now + 4.05);
+          // Pulso 3: 1s (5.0 -> 6.0)
+          weaGain.gain.setValueAtTime(0.0001, now + 5.0);
+          weaGain.gain.linearRampToValueAtTime(vol, now + 5.04);
+          weaGain.gain.setValueAtTime(vol, now + 6.0);
+          weaGain.gain.linearRampToValueAtTime(0.0001, now + 6.05);
+
+          if ('vibrate' in navigator) {
+            try { navigator.vibrate([500, 200, 500, 200, 800]); } catch (_) {}
+          }
+        };
+
+        scheduleCadence();
+        weaCadenceTimer = setInterval(scheduleCadence, 8000);
+        updateWeaAudioButton(true, 'Reproduciendo señal acústica oficial WEA (853 Hz + 960 Hz)');
+      } catch (err) {
+        updateWeaAudioButton(false, 'Toque para activar el tono de emergencia WEA');
+      }
+    }
+
+    function stopWeaTone() {
+      if (weaCadenceTimer) {
+        clearInterval(weaCadenceTimer);
+        weaCadenceTimer = null;
+      }
+      if (weaToneRunning) {
+        try {
+          if (weaGain && weaAudioCtx) {
+            weaGain.gain.cancelScheduledValues(weaAudioCtx.currentTime);
+            weaGain.gain.setValueAtTime(0.0001, weaAudioCtx.currentTime);
+          }
+          if (weaOsc1) weaOsc1.stop();
+          if (weaOsc2) weaOsc2.stop();
+        } catch (_) {}
+      }
+      weaOsc1 = null;
+      weaOsc2 = null;
+      weaGain = null;
+      weaToneRunning = false;
+      updateWeaAudioButton(false, 'Tono de alerta silenciado · Toque para reactivar');
+    }
+
+    function toggleWeaTone() {
+      if (weaToneRunning) stopWeaTone();
+      else startWeaTone(false);
+    }
+
+    function updateWeaAudioButton(isPlaying, hint) {
+      const txt = document.getElementById('weaAudioText');
+      const hintEl = document.getElementById('weaAudioHint');
+      if (txt) txt.textContent = isPlaying ? 'Silenciar Tono de Alerta WEA' : 'Activar Tono de Alerta WEA (853/960 Hz)';
+      if (hintEl && hint) hintEl.textContent = hint;
+    }
+
+    async function confirmWeaReceipt() {
+      const btn = document.getElementById('btnWeaConfirmAck');
+      const lbl = document.getElementById('weaConfirmAckLabel');
+      const data = state.currentWeaData || getCurrentBulletinPayload();
+
+      btn.disabled = true;
+      lbl.textContent = 'Registrando confirmación...';
+      logEvent('ACK', 'Pantalla de Emergencia WEA', `Recepción confirmada por usuario para Alerta ${data.nivel} (${data.zona}).`);
+
+      const ntfyChannel = (data.ntfy || localStorage.getItem(KEYS.NTFY) || '').trim();
+      if (ntfyChannel && navigator.onLine) {
+        try {
+          await fetch(`https://ntfy.sh/${encodeURIComponent(ntfyChannel)}`, {
+            method: 'POST',
+            headers: {
+              'Title': stripToAscii(`ACK Recibido - SAT-RGSM ${data.nivel}`),
+              'Priority': '3',
+              'Tags': 'white_check_mark'
+            },
+            body: `Confirmacion de recepcion registrada desde Pantalla de Emergencia.\nNivel: ${data.nivel}\nZona: ${data.zona}\nHora: ${fmtDateTimeSV()}`
+          });
+        } catch (_) {}
+      }
+
+      lbl.textContent = '✓ Recepción confirmada correctamente';
+      showToast('Confirmación de recepción registrada en bitácora.', 'success');
+    }
+
+    function checkUrlForEmergencyBulletin() {
+      const params = new URLSearchParams(window.location.search);
+      if (params.get('boletin') === '1') {
+        const data = {
+          nivel: (params.get('nivel') || 'ROJA').toUpperCase(),
+          zona: params.get('zona') || 'Cuenca del Río Grande de San Miguel',
+          msg: params.get('msg') || 'Alerta emitida por el Centro de Operaciones de Emergencia SAT-RGSM.',
+          caudal: params.get('caudal') || '--',
+          lluvia: params.get('lluvia') || '--',
+          ts: params.get('ts') || fmtDateTimeSV(),
+          ntfy: params.get('ntfy') || ''
+        };
+        openWeaOverlay(data, false);
+      }
+    }
+
+    /* -------------------------------------------------------------------------
+     * 13. EVENTOS DE RED Y ARRANQUE INICIAL
+     * ------------------------------------------------------------------------- */
+    function setupAutoRefreshTimer() {
+      const chk = document.getElementById('chkAutoRefresh');
+      const apply = () => {
+        if (state.autoRefreshTimer) clearInterval(state.autoRefreshTimer);
+        if (chk.checked) {
+          state.autoRefreshTimer = setInterval(() => fetchAllTelemetry(false), 60000);
+        }
+      };
+      chk.addEventListener('change', () => {
+        apply();
+        showToast(chk.checked ? 'Actualización automática cada 60s activada.' : 'Actualización automática pausada.', 'info');
+      });
+      apply();
+    }
+
+    window.addEventListener('offline', () => {
+      activateOfflineMode('Evento window.offline detectado por el navegador.');
+    });
+
+    window.addEventListener('online', () => {
+      logEvent('RED', 'Conectividad', 'Enlace a Internet restaurado. Resincronizando telemetría real...');
+      showToast('Conexión restaurada. Actualizando lecturas reales...', 'success');
+      fetchAllTelemetry(false);
+    });
+
+    window.addEventListener('load', () => {
+      // Conectar navegación lateral
+      document.querySelectorAll('.nav-btn').forEach(btn => {
+        btn.addEventListener('click', () => navigateTo(btn.getAttribute('data-page')));
+      });
+
+      // Cargar caché local previo para visualización inmediata mientras llega el fetch real
+      const cache = readStorage(KEYS.CACHE, null);
+      if (cache && cache.stations) {
+        state.stations = cache.stations;
+        state.lastSync = cache.lastSync;
+        evaluateBasinAlert();
+      }
+
+      initDispatchInputs();
+      renderContactsDirectory();
+      renderDispatchContacts();
+      renderProtocolsTable();
+      renderBitacoraTable();
+      navigateTo('resumen');
+
+      if (window.lucide) lucide.createIcons();
+
+      setupAutoRefreshTimer();
+      fetchAllTelemetry(false);
+
+      // Verificar si el enlace fue abierto como boletín de emergencia (?boletin=1&...)
+      checkUrlForEmergencyBulletin();
+    });
+  </script>
+</body>
+</html>
