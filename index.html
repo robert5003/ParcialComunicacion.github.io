@@ -76,6 +76,19 @@
       }
     }
 
+    @media (max-width: 639px) {
+      #rgsmMap {
+        height: 360px;
+      }
+
+      #toastContainer {
+        right: 1rem;
+        bottom: 1rem;
+        left: 1rem;
+        max-width: none;
+      }
+    }
+
     /* Pines personalizados de estaciones en el mapa */
     .station-pin {
       width: 36px;
@@ -324,9 +337,9 @@
           <button type="button" onclick="toggleMobileSidebar(true)" class="lg:hidden p-2 rounded-xl border border-slate-200 bg-white text-slate-700 hover:bg-slate-50" aria-label="Abrir menú">
             <i data-lucide="menu" class="w-5 h-5"></i>
           </button>
-          <div>
+          <div class="min-w-0">
             <h1 id="topTitle" class="text-lg sm:text-xl font-extrabold text-slate-900 tracking-tight">Resumen del COE</h1>
-            <p id="topSubtitle" class="text-xs text-slate-500">Sistema de Alerta Temprana · Cuenca del Río Grande de San Miguel, El Salvador</p>
+            <p id="topSubtitle" class="text-xs text-slate-500 leading-relaxed">Sistema de Alerta Temprana · Cuenca del Río Grande de San Miguel, El Salvador</p>
           </div>
         </div>
 
@@ -744,15 +757,15 @@
           </div>
 
           <div>
-            <div class="flex items-center justify-between mb-1.5">
+            <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1 mb-1.5">
               <label for="publicPortalUrl" class="block text-xs font-semibold text-slate-700">URL pública de este portal (GitHub Pages)</label>
-              <span class="text-[11px] text-slate-500">Usada para abrir la Pantalla de Alerta estilo Google al tocar la notificación</span>
+              <span class="text-[11px] text-slate-500">Se usa para abrir la alerta desde la notificación</span>
             </div>
             <input type="url" id="publicPortalUrl" oninput="savePublicUrl()" placeholder="https://tu-usuario.github.io/sat-rgsm/" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-xs sm:text-sm font-mono focus:outline-none focus:ring-2 focus:ring-blue-600" />
-            <div class="mt-2 p-2.5 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-between gap-2">
-              <span id="generatedBulletinLinkPreview" class="text-[11px] font-mono text-slate-600 truncate">Enlace del boletín: --</span>
-              <button type="button" onclick="copyBulletinUrl()" class="shrink-0 px-2.5 py-1 rounded-lg bg-white border border-slate-300 hover:bg-slate-100 text-[11px] font-semibold text-slate-700 cursor-pointer">
-                Copiar enlace
+            <div class="mt-2 p-2.5 rounded-xl bg-slate-50 border border-slate-200 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+              <span id="generatedBulletinLinkPreview" class="text-xs text-slate-700 leading-relaxed" aria-live="polite">Enlace de alerta listo para compartir</span>
+              <button type="button" onclick="copyBulletinUrl()" class="w-full sm:w-auto shrink-0 px-3 py-2 rounded-lg bg-white border border-slate-300 hover:bg-slate-100 text-xs font-semibold text-slate-700 cursor-pointer">
+                Copiar enlace de alerta
               </button>
             </div>
           </div>
@@ -2232,15 +2245,15 @@
       const p = payload || getCurrentBulletinPayload();
       const base = (document.getElementById('publicPortalUrl').value || '').trim();
       const params = new URLSearchParams({
-        boletin: '1',
-        nivel: p.nivel,
-        zona: p.zona,
-        msg: p.msg.slice(0, 320),
-        caudal: p.caudal,
-        lluvia: p.lluvia,
-        ts: p.ts
+        alerta: '1',
+        n: p.nivel,
+        z: p.zona,
+        m: p.msg.slice(0, 320),
+        q: p.caudal,
+        l: p.lluvia,
+        t: p.ts
       });
-      if (p.ntfy) params.set('ntfy', p.ntfy);
+      if (p.ntfy) params.set('c', p.ntfy);
       if (!base) return `?${params.toString()}`;
       const cleanBase = base.split('?')[0];
       return `${cleanBase}?${params.toString()}`;
@@ -2252,7 +2265,9 @@
 
     function updateBulletinUrlPreview() {
       const url = buildEmergencyBulletinUrl();
-      document.getElementById('generatedBulletinLinkPreview').textContent = `Enlace del boletín: ${url}`;
+      const preview = document.getElementById('generatedBulletinLinkPreview');
+      preview.textContent = 'Enlace de alerta listo para compartir';
+      preview.title = url;
     }
 
     function onBulletinFieldChange() {
@@ -2854,15 +2869,15 @@
 
     function checkUrlForEmergencyBulletin() {
       const params = new URLSearchParams(window.location.search);
-      if (params.get('boletin') === '1') {
+      if (params.get('alerta') === '1' || params.get('boletin') === '1') {
         const data = {
-          nivel: (params.get('nivel') || 'ROJA').toUpperCase(),
-          zona: params.get('zona') || 'Cuenca del Río Grande de San Miguel',
-          msg: params.get('msg') || 'Alerta emitida por el Centro de Operaciones de Emergencia SAT-RGSM.',
-          caudal: params.get('caudal') || '--',
-          lluvia: params.get('lluvia') || '--',
-          ts: params.get('ts') || fmtDateTimeSV(),
-          ntfy: params.get('ntfy') || ''
+          nivel: (params.get('n') || params.get('nivel') || 'ROJA').toUpperCase(),
+          zona: params.get('z') || params.get('zona') || 'Cuenca del Río Grande de San Miguel',
+          msg: params.get('m') || params.get('msg') || 'Alerta emitida por el Centro de Operaciones de Emergencia SAT-RGSM.',
+          caudal: params.get('q') || params.get('caudal') || '--',
+          lluvia: params.get('l') || params.get('lluvia') || '--',
+          ts: params.get('t') || params.get('ts') || fmtDateTimeSV(),
+          ntfy: params.get('c') || params.get('ntfy') || ''
         };
         openWeaOverlay(data, false);
       }
