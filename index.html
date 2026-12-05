@@ -608,7 +608,7 @@
             <div class="flex items-center justify-between border-b border-slate-100 pb-3">
               <div>
                 <h2 id="contactFormTitle" class="text-base font-bold text-slate-900">Registrar Contacto Clave (+503)</h2>
-                <p class="text-xs text-slate-500">Guardado localmente en tu navegador (localStorage)</p>
+                <p class="text-xs text-slate-500">Se guarda en este navegador y dirección del sitio; no se sincroniza entre dispositivos.</p>
               </div>
               <button type="button" id="btnCancelEdit" onclick="resetContactForm()" class="hidden text-xs font-semibold text-slate-500 hover:text-slate-800 underline cursor-pointer">
                 Cancelar edición
@@ -1029,8 +1029,10 @@
     function writeStorage(key, value) {
       try {
         localStorage.setItem(key, JSON.stringify(value));
+        return true;
       } catch (err) {
         console.warn('Error al guardar en localStorage:', err);
+        return false;
       }
     }
 
@@ -1976,16 +1978,28 @@
         return;
       }
 
+      let updatedContacts;
+      let successMessage;
       if (id) {
         const idx = state.contacts.findIndex(c => c.id === id);
-        if (idx !== -1) state.contacts[idx] = contact;
-        showToast('Contacto actualizado correctamente.', 'success');
+        if (idx === -1) {
+          showToast('No se encontró el contacto que intentas actualizar.', 'error');
+          return;
+        }
+        updatedContacts = state.contacts.map(c => c.id === id ? contact : c);
+        successMessage = 'Contacto actualizado correctamente.';
       } else {
-        state.contacts.unshift(contact);
-        showToast('Contacto clave agregado al directorio.', 'success');
+        updatedContacts = [contact, ...state.contacts];
+        successMessage = 'Contacto clave agregado al directorio.';
       }
 
-      writeStorage(KEYS.CONTACTS, state.contacts);
+      if (!writeStorage(KEYS.CONTACTS, updatedContacts)) {
+        showToast('No se pudo guardar el contacto. Revisa que el navegador permita el almacenamiento local y que haya espacio disponible.', 'error');
+        return;
+      }
+
+      state.contacts = updatedContacts;
+      showToast(successMessage, 'success');
       resetContactForm();
       renderContactsDirectory();
       renderDispatchContacts();
